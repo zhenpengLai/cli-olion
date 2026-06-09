@@ -4421,6 +4421,7 @@ name = "tauri-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chrono",
  "directories",
  "portable-pty",
  "serde",

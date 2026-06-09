@@ -13,7 +13,8 @@ mod remote;
 
 /// 全局 CLI 状态
 pub struct CliState {
-    pub manager: std::sync::Arc<tokio::sync::Mutex<cli::session::CliManager>>,
+    /// CLI 会话管理器（内部已使用 tokio::sync::RwLock 同步）
+    pub manager: std::sync::Arc<cli::session::CliManager>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -24,9 +25,7 @@ pub fn run() {
         .setup(|app| {
             // 初始化 CliState
             let cli_state = CliState {
-                manager: std::sync::Arc::new(tokio::sync::Mutex::new(
-                    cli::session::CliManager::new(),
-                )),
+                manager: std::sync::Arc::new(cli::session::CliManager::new()),
             };
             app.manage(cli_state);
 
@@ -38,6 +37,13 @@ pub fn run() {
             commands::device::get_token,
             commands::device::save_server_url,
             commands::device::get_server_url,
+            commands::cli_manager::create_session,
+            commands::cli_manager::send_input,
+            commands::cli_manager::kill_session,
+            commands::cli_manager::list_sessions,
+            commands::cli_manager::get_cli_configs,
+            commands::cli_manager::resize_session,
+            commands::cli_manager::subscribe_session_output,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
