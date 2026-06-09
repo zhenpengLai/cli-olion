@@ -47,7 +47,7 @@ pub fn run() {
             commands::cli_manager::list_sessions,
             commands::cli_manager::get_cli_configs,
             commands::cli_manager::resize_session,
-            commands::cli_manager::connect_output,
+            commands::cli_manager::read_output,
             commands::remote::start_remote_connection,
             commands::remote::stop_remote_connection,
             commands::remote::get_connection_status,

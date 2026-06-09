@@ -1,7 +1,16 @@
 //! CLI 会话管理 Tauri Commands
 
 use crate::CliState;
-use tauri::ipc::Channel;
+
+/// 读取会话输出 (polling 方式，前端每 100ms 调用)
+#[tauri::command]
+pub async fn read_output(
+    state: tauri::State<'_, CliState>,
+    session_id: String,
+) -> Result<Vec<u8>, String> {
+    state.manager.read_output(&session_id).await
+        .map_err(|e| format!("读取输出失败: {}", e))
+}
 
 /// 创建会话，返回 session_id
 #[tauri::command]
@@ -26,33 +35,6 @@ pub async fn create_session(
         .map_err(|e| format!("创建会话失败: {}", e))?;
 
     Ok(session_id)
-}
-
-/// 连接到已有会话的输出 (Terminal 页面调用)
-/// Channel 必须是最后一个参数
-#[tauri::command]
-pub async fn connect_output(
-    state: tauri::State<'_, CliState>,
-    session_id: String,
-    on_output: Channel<String>,
-) -> Result<(), String> {
-    let mut rx = state
-        .manager
-        .subscribe_output(&session_id)
-        .await
-        .map_err(|e| format!("无法连接会话: {}", e))?;
-
-    tokio::spawn(async move {
-        loop {
-            match rx.recv().await {
-                Ok(text) => { let _ = on_output.send(text); }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
-            }
-        }
-    });
-
-    Ok(())
 }
 
 #[tauri::command]

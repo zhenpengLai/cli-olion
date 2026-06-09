@@ -13,7 +13,7 @@ use chrono::Utc;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, mpsc, RwLock};
 
 /// CLI 配置模板
@@ -54,8 +54,9 @@ struct CliSession {
     process: process::PtyProcess,
     _reader_handle: tokio::task::JoinHandle<()>,
     info: SessionInfo,
-    /// 使用 broadcast channel 支持多个订阅者
     output_tx: broadcast::Sender<String>,
+    /// 输出缓冲区，供 polling 读取
+    output_buffer: Arc<Mutex<Vec<u8>>>,
 }
 
 /// CLI 会话管理器
@@ -178,6 +179,8 @@ impl CliManager {
         // 使用 broadcast channel + mpsc 桥接
         let (output_tx, _output_rx) = broadcast::channel::<String>(256);
         let bcast_tx = output_tx.clone();
+        let out_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let out_buf_clone = out_buf.clone();
         let (pty_tx, mut pty_rx) = mpsc::unbounded_channel::<String>();
 
         let args_refs: Vec<&str> = config.args.iter().map(|s| s.as_str()).collect();
@@ -191,10 +194,18 @@ impl CliManager {
             pty_tx,
         )?;
 
-        // 桥接: mpsc → broadcast
+        // 桥接: mpsc → broadcast + buffer
         tokio::spawn(async move {
             while let Some(text) = pty_rx.recv().await {
-                let _ = bcast_tx.send(text);
+                let _ = bcast_tx.send(text.clone());
+                if let Ok(mut buf) = out_buf_clone.lock() {
+                    buf.extend_from_slice(text.as_bytes());
+                    // 限制缓冲区大小 1MB
+                    if buf.len() > 1_000_000 {
+                        let keep = buf.len() - 500_000;
+                        *buf = buf[keep..].to_vec();
+                    }
+                }
             }
         });
 
@@ -212,6 +223,7 @@ impl CliManager {
             _reader_handle: reader_handle,
             info: info.clone(),
             output_tx,
+            output_buffer: out_buf,
         };
 
         self.sessions.write().await.insert(session_id.clone(), session);
@@ -291,6 +303,8 @@ impl CliManager {
         // PTY 输出 → mpsc → broadcast (桥接)
         let bcast_tx = output_tx.clone();
         let (pty_tx, mut pty_rx) = mpsc::unbounded_channel::<String>();
+        let out_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let out_buf_clone = out_buf.clone();
 
         let mut all_args: Vec<String> = config.args.clone();
         // 注入 session-id (与我们的 session_id 一致，方便 JSONL 追踪)
@@ -309,10 +323,18 @@ impl CliManager {
             pty_tx,
         )?;
 
-        // 后台桥接: mpsc → broadcast
+        // 后台桥接: mpsc → broadcast + 写入缓冲区供 polling 读取
+        let out_buf_writer = out_buf_clone.clone();
         tokio::spawn(async move {
             while let Some(text) = pty_rx.recv().await {
-                let _ = bcast_tx.send(text);
+                let _ = bcast_tx.send(text.clone());
+                if let Ok(mut buf) = out_buf_writer.lock() {
+                    buf.extend_from_slice(text.as_bytes());
+                    if buf.len() > 1_000_000 {
+                        let keep = buf.len() - 500_000;
+                        *buf = buf[keep..].to_vec();
+                    }
+                }
             }
         });
 
@@ -330,6 +352,7 @@ impl CliManager {
             _reader_handle: reader_handle,
             info: info.clone(),
             output_tx,
+            output_buffer: out_buf,
         };
 
         self.sessions.write().await.insert(session_id.clone(), session);
@@ -382,6 +405,19 @@ impl CliManager {
     /// 获取当前会话数
     pub async fn count(&self) -> usize {
         self.sessions.read().await.len()
+    }
+
+    /// 读取会话缓冲的输出并清空 (polling 方式)
+    pub async fn read_output(&self, session_id: &str) -> Result<Vec<u8>> {
+        let sessions = self.sessions.read().await;
+        let session = sessions
+            .get(session_id)
+            .with_context(|| format!("Session not found: {}", session_id))?;
+
+        let mut buf = session.output_buffer.lock().unwrap();
+        let data = buf.clone();
+        buf.clear();
+        Ok(data)
     }
 
     /// 获取会话的 broadcast 发送端（用于添加新的订阅）
