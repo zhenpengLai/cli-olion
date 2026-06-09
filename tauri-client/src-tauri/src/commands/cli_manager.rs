@@ -42,23 +42,9 @@ pub async fn create_session(
 
     #[cfg(target_os = "windows")]
     let (binary, spawn_args): (String, Vec<String>) = {
-        // Windows: 找到实际 .exe
-        match which::which(&config.executable) {
-            Ok(p) => {
-                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-                if ext == "cmd" || ext == "bat" {
-                    // .cmd/.bat 用 PowerShell 包装
-                    let ps_cmd = format!("& '{}' {}", p.display(), all_args.join(" "));
-                    ("powershell.exe".into(), vec![
-                        "-NoLogo".into(), "-NoProfile".into(), "-NonInteractive".into(),
-                        "-Command".into(), ps_cmd,
-                    ])
-                } else {
-                    (p.to_string_lossy().to_string(), all_args)
-                }
-            }
-            Err(_) => (config.executable.clone(), all_args),
-        }
+        // 使用 cmd.exe /k 保持 shell 不退出，捕获所有输出和错误
+        let cmd_line = format!("{} {}", config.executable, all_args.join(" "));
+        ("cmd.exe".into(), vec!["/k".to_string(), cmd_line])
     };
     #[cfg(not(target_os = "windows"))]
     let (binary, spawn_args): (String, Vec<String>) = (config.executable.clone(), all_args);
