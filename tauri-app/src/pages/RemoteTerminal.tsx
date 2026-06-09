@@ -15,11 +15,12 @@ function rpc(method:string, params?:any){ return {type:"command",target_device:"
 
 export default function RemoteTerminal() {
   const { deviceId } = useParams<{ deviceId: string }>();
+  const querySid = new URLSearchParams(window.location.hash.split("?")[1]||"").get("sid")||"";
   const navigate = useNavigate();
   const containerRef = useRef<HTMLDivElement>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
-  const [activeSid, setActiveSid] = useState("");
+  const [activeSid, setActiveSid] = useState(querySid);
   const [showCreate, setShowCreate] = useState(false);
   const [cliType, setCliType] = useState("claude");
   const [workDir, setWorkDir] = useState("");

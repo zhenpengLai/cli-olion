@@ -1,0 +1,26 @@
+.dc-page { height:100vh; height:100dvh; display:flex; flex-direction:column; background:var(--bg-primary); overflow-y:auto; }
+.dc-header { display:flex; align-items:center; gap:8px; padding:10px 12px; background:var(--bg-secondary); border-bottom:1px solid var(--border); position:sticky; top:0; }
+.dc-back,.dc-add { padding:6px 12px; background:transparent; border:1px solid var(--border); border-radius:6px; color:var(--text-secondary); font-size:16px; cursor:pointer; }
+.dc-title { flex:1; font-size:12px; color:var(--accent); font-family:monospace; }
+.dc-create-panel { display:flex; gap:6px; padding:10px 12px; background:var(--bg-secondary); border-bottom:1px solid var(--border); }
+.dc-create-panel select,.dc-create-panel input { flex:1; padding:8px; background:var(--bg-primary); border:1px solid var(--border); border-radius:6px; color:var(--text-primary); font-size:13px; min-width:0; }
+.dc-create-btn { padding:8px 16px; background:var(--accent); color:#000; border:none; border-radius:6px; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; }
+
+.dc-section { padding:4px 0; }
+.dc-sec-title { padding:8px 16px 4px; font-size:11px; color:var(--text-secondary); text-transform:uppercase; letter-spacing:1px; }
+.dc-sess { display:flex; align-items:center; gap:10px; padding:12px 16px; cursor:pointer; border-left:3px solid transparent; }
+.dc-sess:hover { background:rgba(255,255,255,.03); }
+.dc-sess.status_running { border-left-color:var(--accent); }
+.dc-sess-info { flex:1; min-width:0; }
+.dc-sess-name { display:block; font-size:14px; }
+.dc-sess-dir { display:block; font-size:11px; color:var(--text-secondary); }
+.dc-sess-status { font-size:10px; color:var(--accent); }
+
+.dc-empty { padding:16px; color:var(--text-secondary); font-size:13px; text-align:center; }
+.dc-dir { display:flex; align-items:center; gap:6px; padding:10px 16px; cursor:pointer; font-size:14px; }
+.dc-dir:hover { background:rgba(255,255,255,.03); }
+.dc-dir-name { font-weight:500; }
+.dc-dir-sess { display:flex; gap:8px; padding:8px 16px 8px 38px; cursor:pointer; font-size:12px; }
+.dc-dir-sess:hover { background:rgba(0,212,170,.06); }
+.dc-ds-time { color:var(--text-secondary); white-space:nowrap; }
+.dc-ds-text { color:var(--accent); overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
