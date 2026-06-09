@@ -179,9 +179,9 @@ export default function Dashboard() {
 
         <div className="side-bot">
           {deviceId && (
-            <div className="device-id-bar" title={deviceId}>
-              <span className="dev-label">设备ID</span>
-              <span className="dev-val">{deviceId.slice(0,12)}...</span>
+            <div className="device-id-bar" title="点击复制设备ID" onClick={async()=>{await navigator.clipboard.writeText(deviceId);}}>
+              <span className="dev-label">设备ID 📋</span>
+              <span className="dev-val">{deviceId.slice(0,16)}...</span>
             </div>
           )}
           {hasRemote ? (
