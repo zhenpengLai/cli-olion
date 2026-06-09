@@ -29,7 +29,7 @@ export default function DeviceList() {
         {!loading && devices.length === 0 && <div className="empty-state"><p>暂无绑定设备</p></div>}
         {devices.map(d => (
           <div key={d.device_id} className={`device-card ${d.online ? "online" : "offline"}`}
-            onClick={() => d.online && navigate(`/terminal/${d.device_id}/_`)}>
+            onClick={() => d.online && navigate(`/terminal/${d.device_id}`)}>
             <div className="device-info">
               <span className={`status-dot ${d.online ? "online" : "offline"}`} />
               <div><div className="device-name">{d.device_name}</div><div className="device-id">{d.device_id.slice(0,12)}...</div></div>

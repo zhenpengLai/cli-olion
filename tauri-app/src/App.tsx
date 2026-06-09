@@ -7,7 +7,7 @@ import "./App.css";
 
 function App() {
   return (
-    <HashRouter>
+    <HashRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <div className="app-mobile">
         <Routes>
           <Route path="/" element={<Navigate to="/login" replace />} />
