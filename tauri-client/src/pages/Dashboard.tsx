@@ -43,12 +43,14 @@ export default function Dashboard() {
   const [hasRemote, setHasRemote] = useState(false);
   const [loginForm, setLoginForm] = useState({ server: "https://localhost:3000", user: "", pass: "" });
   const [loginErr, setLoginErr] = useState("");
+  const [deviceId, setDeviceId] = useState("");
   const [isRegister, setIsRegister] = useState(false);
 
   const termRef = useRef<Terminal | null>(null);
   const termContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => { (async () => { try { const t=await invoke<string|null>("get_token"); const u=await invoke<string|null>("get_server_url"); setHasRemote(!!(t&&u)); } catch{} })(); }, []);
+  useEffect(() => { (async () => { try { setDeviceId(await invoke<string>("get_device_id")); } catch{} })(); }, []);
 
   const loadConfigs = useCallback(async () => { try { setCliConfigs(await invoke<CliConfig[]>("get_cli_configs")); } catch {} }, []);
   const loadHistory = useCallback(async () => { try { const h=await invoke<string[]>("get_dir_history"); setDirHistory(h); if(h.length) setWorkingDir(h[0]); } catch {} }, []);
@@ -176,6 +178,12 @@ export default function Dashboard() {
         </div>
 
         <div className="side-bot">
+          {deviceId && (
+            <div className="device-id-bar" title={deviceId}>
+              <span className="dev-label">设备ID</span>
+              <span className="dev-val">{deviceId.slice(0,12)}...</span>
+            </div>
+          )}
           {hasRemote ? (
             <button onClick={remote.isConnected?remote.disconnect:remote.connect} className={`btn-connect ${remote.isConnected?"on":""}`}>
               {remote.isConnected?"断开":"连接"}

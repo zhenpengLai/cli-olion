@@ -29,6 +29,9 @@
 .btn-connect:hover { border-color:var(--accent); color:var(--accent); }
 .btn-connect.on { border-color:var(--accent); color:var(--accent); }
 .btn-login { border-color: var(--accent); color: var(--accent); }
+.device-id-bar { display:flex; justify-content:space-between; padding:6px 0; margin-bottom:4px; }
+.dev-label { font-size:10px; color:var(--text-secondary); text-transform:uppercase; }
+.dev-val { font-size:11px; color:var(--accent); font-family:monospace; cursor:default; }
 
 /* ====== Main Area ====== */
 .main { flex:1; display:flex; overflow:hidden; }
