@@ -8,3 +8,4 @@
 pub mod auth;
 pub mod device;
 pub mod middleware;
+pub mod security;

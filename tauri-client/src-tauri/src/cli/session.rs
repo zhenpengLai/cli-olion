@@ -60,7 +60,7 @@ struct CliSession {
 /// CLI 会话管理器
 pub struct CliManager {
     sessions: RwLock<HashMap<String, CliSession>>,
-    cli_configs: HashMap<String, CliConfig>,
+    cli_configs: RwLock<HashMap<String, CliConfig>>,
     /// 当前工作目录（可选，用于重定向到默认位置）
     default_working_dir: Mutex<PathBuf>,
 }
@@ -114,19 +114,25 @@ impl CliManager {
 
         CliManager {
             sessions: RwLock::new(HashMap::new()),
-            cli_configs,
+            cli_configs: RwLock::new(cli_configs),
             default_working_dir: Mutex::new(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))),
         }
     }
 
     /// 获取所有已注册的 CLI 配置
-    pub fn get_cli_configs(&self) -> Vec<CliConfig> {
-        self.cli_configs.values().cloned().collect()
+    pub async fn get_cli_configs(&self) -> Vec<CliConfig> {
+        self.cli_configs.read().await.values().cloned().collect()
     }
 
     /// 获取指定 CLI 的配置
-    pub fn get_cli_config(&self, cli_type: &str) -> Option<CliConfig> {
-        self.cli_configs.get(cli_type).cloned()
+    pub async fn get_cli_config(&self, cli_type: &str) -> Option<CliConfig> {
+        self.cli_configs.read().await.get(cli_type).cloned()
+    }
+
+    /// 添加或更新 CLI 配置
+    pub async fn add_cli_config(&self, config: CliConfig) {
+        let id = config.executable.clone();
+        self.cli_configs.write().await.insert(id, config);
     }
 
     /// 设置默认工作目录
@@ -153,6 +159,7 @@ impl CliManager {
     ) -> Result<String> {
         let config = self
             .get_cli_config(cli_type)
+            .await
             .with_context(|| format!("Unknown CLI type: {}", cli_type))?;
 
         let session_id = uuid::Uuid::new_v4().to_string();
@@ -374,7 +381,7 @@ mod tests {
     #[tokio::test]
     async fn test_get_configs() {
         let manager = setup_manager();
-        let configs = manager.get_cli_configs();
+        let configs = manager.get_cli_configs().await;
         assert!(configs.len() >= 4, "Expected at least 4 CLI configs");
 
         let names: Vec<&str> = configs.iter().map(|c| c.name.as_str()).collect();

@@ -70,7 +70,7 @@ pub async fn get_cli_configs(
     state: tauri::State<'_, CliState>,
 ) -> Result<Vec<crate::cli::session::CliConfig>, String> {
     let manager = &state.manager;
-    Ok(manager.get_cli_configs())
+    Ok(manager.get_cli_configs().await)
 }
 
 /// 调整终端尺寸
