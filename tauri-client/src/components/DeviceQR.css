@@ -1,0 +1,35 @@
+.qr-overlay {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.7);
+  display: flex; align-items: center; justify-content: center; z-index: 1000;
+}
+.qr-modal {
+  background: var(--bg-secondary); border: 1px solid var(--border);
+  border-radius: 16px; padding: 32px; width: 90%; max-width: 400px;
+  text-align: center;
+}
+.qr-modal h2 { margin-bottom: 8px; }
+.qr-device-id { color: var(--text-secondary); font-size: 14px; margin-bottom: 20px; font-family: monospace; }
+.qr-code-placeholder { margin: 0 auto 20px; }
+.qr-pattern {
+  width: 200px; height: 200px; margin: 0 auto;
+  border: 3px solid var(--accent); border-radius: 12px;
+  display: flex; align-items: center; justify-content: center;
+  background: #fff;
+}
+.qr-inner {
+  width: 120px; height: 120px;
+  background: repeating-conic-gradient(var(--bg-primary) 0% 25%, #fff 0% 50%) 50%;
+}
+.qr-data-display { margin-bottom: 16px; text-align: left; }
+.qr-label { font-size: 12px; color: var(--text-secondary); margin-bottom: 4px; }
+.qr-code-text {
+  display: block; padding: 8px; background: var(--bg-primary);
+  border: 1px solid var(--border); border-radius: 4px;
+  font-size: 11px; word-break: break-all; color: var(--accent);
+}
+.qr-hint { color: var(--text-secondary); font-size: 13px; margin-bottom: 16px; }
+.qr-close-btn {
+  padding: 10px 32px; background: var(--accent); color: var(--bg-primary);
+  border: none; border-radius: 6px; font-size: 14px; cursor: pointer;
+}

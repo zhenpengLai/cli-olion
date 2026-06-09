@@ -4396,6 +4396,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-app"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "shared",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-store",
+ "tauri-plugin-websocket",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "tauri-build"
 version = "2.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,27 @@
+[package]
+name = "tauri-app"
+version = "0.1.0"
+edition = "2021"
+description = "多CLI远程管理系统 - 控制端 (Tauri 移动App)"
+
+[lib]
+name = "tauri_app"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-websocket = "2"
+tauri-plugin-store = "2"
+shared = { path = "../../shared" }
+tokio = { version = "1", features = ["full", "macros"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+uuid = { version = "1", features = ["v4"] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

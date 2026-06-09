@@ -57,6 +57,17 @@
   border: 1px solid var(--danger);
 }
 
+.btn-qr {
+  padding: 4px 12px;
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+  margin-right: 12px;
+}
+
 .dashboard-content {
   flex: 1;
   overflow-y: auto;

@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import SessionList from "../components/SessionList";
+import DeviceQR from "../components/DeviceQR";
 import { useRemoteControl } from "../hooks/useRemoteControl";
 import "./Dashboard.css";
 
@@ -29,6 +30,7 @@ export default function Dashboard() {
   const [error, setError] = useState("");
   const navigate = useNavigate();
   const remote = useRemoteControl();
+  const [showQR, setShowQR] = useState(false);
 
   // 加载 CLI 配置
   const loadConfigs = useCallback(async () => {
@@ -115,6 +117,9 @@ export default function Dashboard() {
               断开
             </button>
           )}
+          <button className="btn-qr" onClick={() => setShowQR(true)}>
+            📱 绑定
+          </button>
           <span className="session-count">
             {sessions.length} 个活跃会话
           </span>
@@ -165,6 +170,7 @@ export default function Dashboard() {
           />
         </section>
       </div>
+      {showQR && <DeviceQR onClose={() => setShowQR(false)} />}
     </div>
   );
 }

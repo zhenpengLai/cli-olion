@@ -1,0 +1,35 @@
+.binding-page {
+  height: 100vh; height: 100dvh;
+  display: flex; flex-direction: column; background: var(--bg-primary);
+}
+.btn-back-text { background: none; border: none; color: var(--accent); font-size: 14px; cursor: pointer; }
+.binding-content { flex: 1; padding: 16px; overflow-y: auto; }
+.camera-view {
+  position: relative; width: 100%; aspect-ratio: 1;
+  background: #000; border-radius: 16px; overflow: hidden; margin-bottom: 20px;
+}
+.camera-feed { width: 100%; height: 100%; object-fit: cover; }
+.camera-overlay {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+}
+.scan-frame {
+  width: 200px; height: 200px; border: 2px solid var(--accent); border-radius: 12px;
+}
+.camera-overlay p { margin-top: 20px; color: #fff; font-size: 14px; text-align: center; }
+.manual-entry { margin-bottom: 20px; }
+.or-divider { text-align: center; color: var(--text-secondary); margin: 16px 0; font-size: 13px; }
+.device-id-input {
+  width: 100%; padding: 14px; background: var(--bg-secondary);
+  border: 1px solid var(--border); border-radius: 8px; color: var(--text-primary); font-size: 16px;
+}
+.error-msg { color: var(--danger); font-size: 14px; margin-bottom: 12px; }
+.success-msg {
+  background: rgba(0,212,170,0.15); color: var(--accent);
+  padding: 12px; border-radius: 8px; text-align: center; margin-bottom: 12px;
+}
+.btn-bind {
+  width: 100%; padding: 16px; background: var(--accent); color: var(--bg-primary);
+  border: none; border-radius: 8px; font-size: 16px; font-weight: 600; cursor: pointer;
+}
+.btn-bind:disabled { opacity: 0.5; }

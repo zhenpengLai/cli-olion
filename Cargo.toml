@@ -4,6 +4,7 @@ members = [
     "shared",
     "server",
     "tauri-client/src-tauri",
+    "tauri-app/src-tauri",
 ]
 
 # Tauri 桌面需要特定的 resolver 和 profile 配置
