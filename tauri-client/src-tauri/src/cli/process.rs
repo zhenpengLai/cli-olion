@@ -99,7 +99,7 @@ pub fn spawn_pty(
         })
         .context("Failed to open PTY")?;
 
-    // Windows: 处理 .cmd/.bat 脚本 — 读取文件提取真正的可执行命令
+    // Windows: .cmd/.bat 脚本通过 PowerShell 执行 (正确跟踪子进程生命周期)
     #[cfg(target_os = "windows")]
     let (actual_command, actual_args): (String, Vec<String>) = {
         match which::which(command) {
@@ -110,41 +110,21 @@ pub fn spawn_pty(
                     .unwrap_or("")
                     .to_lowercase();
                 if ext == "cmd" || ext == "bat" {
-                    // 读取 .cmd 文件内容，提取实际命令 (通常是 node.exe ...)
-                    match std::fs::read_to_string(&resolved_path) {
-                        Ok(content) => {
-                            if let Some(exe_cmd) = extract_exe_from_cmd(&content) {
-                                tracing::info!("Parsed .cmd to: {}", exe_cmd);
-                                let parts: Vec<String> = shell_words::split(&exe_cmd)
-                                    .unwrap_or_else(|_| vec![exe_cmd]);
-                                let (exe, cmd_args) = parts.split_first()
-                                    .map(|(f, r)| (f.clone(), r.to_vec()))
-                                    .unwrap_or_else(|| (command.to_string(), vec![]));
-                                let mut all_args = cmd_args;
-                                all_args.extend(args.iter().map(|s| s.to_string()));
-                                (exe, all_args)
-                            } else {
-                                // 回退: 用 PowerShell 执行 (比 cmd.exe 更好地处理子进程)
-                                tracing::info!("Falling back to PowerShell for: {}", resolved_path.display());
-                                let mut ps_args = vec![
-                                    "-NoLogo".to_string(),
-                                    "-NoProfile".to_string(),
-                                    "-Command".to_string(),
-                                    format!("& '{}' {}", resolved_path.display(), args.join(" ")),
-                                ];
-                                ("powershell.exe".to_string(), ps_args)
-                            }
-                        }
-                        Err(_) => {
-                            // 无法读取，用 PowerShell 回退
-                            let mut ps_args = vec![
-                                "-NoLogo".to_string(), "-NoProfile".to_string(),
-                                "-Command".to_string(),
-                                format!("& '{}' {}", resolved_path.display(), args.join(" ")),
-                            ];
-                            ("powershell.exe".to_string(), ps_args)
-                        }
-                    }
+                    // 使用 PowerShell: 它正确等待子进程, ConPTY 保持连接
+                    let ps_cmd = format!(
+                        "& '{}' {}",
+                        resolved_path.display(),
+                        args.join(" ")
+                    );
+                    tracing::info!("PowerShell exec: {}", ps_cmd);
+                    let ps_args = vec![
+                        "-NoLogo".to_string(),
+                        "-NoProfile".to_string(),
+                        "-NonInteractive".to_string(),
+                        "-Command".to_string(),
+                        ps_cmd,
+                    ];
+                    ("powershell.exe".to_string(), ps_args)
                 } else {
                     (resolved_path.to_string_lossy().to_string(), args.iter().map(|s| s.to_string()).collect())
                 }
@@ -259,76 +239,9 @@ pub fn spawn_pty(
     ))
 }
 
-/// 从 .cmd/.bat 文件中提取实际的可执行命令
-/// 处理 npm/corepack wrapper 的复杂格式:
-///   setlocal, set DP0=..., goto, label, node ... %*
-#[cfg(target_os = "windows")]
-fn extract_exe_from_cmd(script: &str) -> Option<String> {
-    let mut found_node_cmd: Option<String> = None;
-
-    for line in script.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() { continue; }
-        // 去掉 @ 前缀
-        let content = trimmed.strip_prefix('@').unwrap_or(trimmed);
-        let lower = content.to_lowercase();
-
-        // 跳过: echo, rem, 标签(:xxx), setlocal, endlocal, set, goto, exit, cd, pushd, popd
-        if lower.starts_with("echo ") || lower.starts_with("echo.") || lower.starts_with("rem ")
-            || content.starts_with(':')
-            || lower.starts_with("setlocal") || lower.starts_with("endlocal")
-            || lower.starts_with("set ") || lower.starts_with("goto ")
-            || lower.starts_with("exit ") || lower.starts_with("cd ")
-            || lower.starts_with("pushd ") || lower.starts_with("popd ")
-            || lower.starts_with("call ") || lower.starts_with("start ")
-            || lower == "pause" {
-            continue;
-        }
-
-        // 找到真正的可执行命令
-        let exe = content
-            .replacen(" %*", "", 1)
-            .replacen("%*", "", 1)
-            .trim()
-            .to_string();
-
-        if !exe.is_empty() {
-            // 如果找到 node/python 等解释器命令，直接返回
-            let exe_lower = exe.to_lowercase();
-            if exe_lower.starts_with("node ") || exe_lower.starts_with("node.exe ")
-                || exe_lower.starts_with("\"node") || exe_lower.contains(".exe")
-                || exe_lower.ends_with(".js") {
-                return Some(exe);
-            }
-            // 保存最后一个候选命令
-            found_node_cmd = Some(exe);
-        }
-    }
-
-    // 返回找到的最后一个命令（通常是实际执行行）
-    found_node_cmd
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_extract_exe_from_cmd_npm_wrapper() {
-        let script = "@echo off\r\nnode \"C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n";
-        let result = extract_exe_from_cmd(script);
-        assert!(result.is_some());
-        let cmd = result.unwrap();
-        assert!(cmd.contains("node"));
-        assert!(cmd.contains("cli.js"));
-        assert!(!cmd.contains("%*")); // 应移除 %*
-    }
-
-    #[test]
-    fn test_extract_exe_from_cmd_empty() {
-        assert!(extract_exe_from_cmd("").is_none());
-        assert!(extract_exe_from_cmd("@echo off\npause\n").is_none());
-    }
 
     #[cfg(target_os = "windows")]
     const TEST_SHELL: &str = "cmd.exe";
