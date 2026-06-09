@@ -1,0 +1,26 @@
+# Rust
+target/
+**/*.rs.bk
+*.pdb
+
+# Node.js / Tauri
+node_modules/
+dist/
+*.tsbuildinfo
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Environment
+.env
+.env.local
+
+# Claude
+.claude/

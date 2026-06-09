@@ -1,0 +1,481 @@
+多CLI远程管理系统技术方案（完整版）
+1. 项目概述
+1.1 项目背景
+AI编程助手（如Claude Code、Codex CLI、Gemini CLI）在终端环境中为开发者提供了强大的代码生成与任务执行能力。然而，这些工具通常运行在固定的开发电脑上，开发者外出时无法通过手机等移动设备远程调用和控制它们。本项目旨在构建一套安全、跨平台、易部署的远程AI CLI管理系统，让用户通过手机App随时随地操控家中或办公室的AI命令行工具。
+
+1.2 核心需求
+统一管理多个AI CLI：支持启动、监控、交互Claude Code、Codex CLI、Gemini CLI等。
+
+远程控制：移动App可通过公网服务器，对处于内网的编程电脑上的CLI进行全生命周期管理。
+
+无需公网IP：编程电脑主动连接公网服务器，规避内网穿透难题。
+
+跨平台运行：编程电脑端支持Windows、macOS、Linux；移动App支持iOS、Android。
+
+安全通信：全链路WSS加密、JWT认证、设备绑定验证。
+
+私有化部署：后端服务器提供独立部署能力，用户数据不出企业/个人网络。
+
+1.3 方案特点
+统一的Tauri客户端：编程电脑端和移动App均使用Tauri 2.0框架构建，代码复用率最高。
+
+主动连接架构：被控端（编程电脑）主动向公网服务器建立WebSocket长连接，无需任何端口映射。
+
+双层JSON-RPC协议：清晰分离设备管理指令与CLI控制指令，扩展性强。
+
+生产级Rust后端：高性能、低内存占用，支持水平扩展。
+
+2. 总体架构
+2.1 架构图
+graph TB
+    subgraph 移动端
+        APP[Tauri 移动App<br/>iOS/Android]
+    end
+
+    subgraph 公网服务器（云/VPS）
+        API[HTTP API<br/>设备注册/用户认证]
+        WS_HUB[WebSocket Hub<br/>连接中继]
+        DB[(设备绑定表<br/>Redis/PostgreSQL)]
+        RELAY[指令转发器]
+    end
+
+    subgraph 编程电脑（内网）
+        TAURI_CLIENT[Tauri 被控客户端<br/>Windows/Mac/Linux]
+        RUST_CMD[Rust CLI管理器<br/>std::process]
+        CLI1[Claude Code]
+        CLI2[Codex CLI]
+    end
+
+    APP -->|WSS + JSON-RPC| WS_HUB
+    APP -->|HTTPS| API
+    API --> DB
+    WS_HUB --> RELAY
+    RELAY --> DB
+    TAURI_CLIENT -->|主动WSS连接| WS_HUB
+    TAURI_CLIENT --> RUST_CMD
+    RUST_CMD --> CLI1
+    RUST_CMD --> CLI2
+2.2 数据流
+启动阶段：编程电脑上的Tauri客户端生成唯一设备ID，用户登录并授权后，主动向公网服务器发起WebSocket连接并保持心跳。
+
+绑定阶段：用户在App中查看设备列表，将编程电脑设备绑定到自己的账号下。
+
+控制阶段：App发送JSON-RPC指令（如session/create）→ 公网服务器 → 编程电脑 → 本地CLI管理器执行 → 结果原路返回。
+
+实时输出：编程电脑上的CLI输出（stdout/stderr）通过WebSocket实时推送给服务器，再转发给App。
+
+3. 技术栈选型
+组件	技术	版本	理由
+编程电脑客户端	Tauri 2.0 + React/TypeScript	2.x	跨平台桌面+后端Rust能力，包体积小
+移动App	Tauri 2.0 + React/TypeScript	2.x	同一套代码构建iOS/Android
+公网服务器	Rust + Axum + tokio-tungstenite	latest	高性能异步，内存安全
+数据库	PostgreSQL + Redis	15.x / 7.x	持久化设备绑定、用户信息；Redis用于在线状态和消息队列
+协议	WebSocket + JSON-RPC 2.0	-	双向实时通信，结构化API
+认证	JWT (HS256)	-	无状态，易于扩展
+CLI进程管理	std::process + tokio::process	-	完全控制子进程输入输出
+跨平台路径	directories crate	5.x	统一配置目录规范
+日志	tracing + tracing-subscriber	0.1.x	结构化日志，支持链路追踪
+容器化	Docker + docker-compose	latest	简化后端部署
+4. 公网服务器设计
+4.1 模块划分
+text
+server/
+├── src/
+│   ├── main.rs              # 入口
+│   ├── api/                 # HTTP REST API
+│   │   ├── auth.rs          # 用户注册/登录
+│   │   └── device.rs        # 设备绑定/列表
+│   ├── websocket/           # WebSocket服务
+│   │   ├── hub.rs           # 连接管理器
+│   │   ├── device_handler.rs # 处理被控端消息
+│   │   └── app_handler.rs   # 处理移动端消息
+│   ├── relay/               # 指令转发
+│   │   └── forwarder.rs
+│   ├── db/                  # 数据库访问
+│   │   ├── postgres.rs
+│   │   └── redis.rs
+│   └── models/              # 数据模型
+│       ├── user.rs
+│       └── device.rs
+4.2 数据库设计
+用户表 (users)
+
+字段	类型	说明
+id	UUID	主键
+username	VARCHAR(64)	唯一
+password_hash	VARCHAR(255)	bcrypt
+created_at	TIMESTAMP	
+设备表 (devices)
+
+字段	类型	说明
+device_id	VARCHAR(64)	设备唯一标识
+user_id	UUID	外键，可为空（未绑定时）
+device_name	VARCHAR(128)	用户自定义名称
+last_seen	TIMESTAMP	最后心跳时间
+online	BOOLEAN	在线状态
+created_at	TIMESTAMP	
+Redis数据结构
+
+device:{device_id}:ws_sender：存储WebSocket发送端通道（用于消息推送）
+
+user:{user_id}:devices：存储用户绑定的设备ID列表（Set）
+
+pending_request:{request_id}：存储请求上下文（目标设备、响应通道），超时自动清理
+
+4.3 WebSocket连接管理器
+rust
+pub struct ConnectionManager {
+    // device_id -> WebSocket发送端
+    device_senders: Arc<RwLock<HashMap<String, mpsc::UnboundedSender<Message>>>>,
+    // app_conn_id -> WebSocket发送端（app连接标识）
+    app_senders: Arc<RwLock<HashMap<String, mpsc::UnboundedSender<Message>>>>,
+    // device_id -> 对应的app_conn_id列表（用于广播）
+    device_subscribers: Arc<RwLock<HashMap<String, Vec<String>>>>,
+}
+
+impl ConnectionManager {
+    pub async fn register_device(&self, device_id: String, tx: mpsc::UnboundedSender<Message>);
+    pub async fn register_app(&self, conn_id: String, tx: mpsc::UnboundedSender<Message>);
+    pub async fn subscribe_device(&self, app_conn_id: String, device_id: String);
+    pub async fn send_to_device(&self, device_id: String, msg: Message) -> Result<()>;
+    pub async fn send_to_app(&self, app_conn_id: String, msg: Message) -> Result<()>;
+}
+4.4 指令转发流程
+App端发送消息：
+
+json
+{
+  "type": "command",
+  "target_device": "device-uuid",
+  "request_id": "req-123",
+  "payload": { "jsonrpc": "2.0", "method": "session/create", "params": {...} }
+}
+服务器验证target_device是否属于当前用户（通过Redis查询）。
+
+查找该设备的WebSocket发送端，转发消息（保留request_id）。
+
+将(request_id, app_conn_id, target_device)存入Redis，设置TTL 60秒。
+
+设备端处理完毕后，返回：
+
+json
+{
+  "type": "response",
+  "request_id": "req-123",
+  "payload": { "jsonrpc": "2.0", "id": 1, "result": {...} }
+}
+服务器根据request_id找到app_conn_id，将消息回传给App。
+
+4.5 心跳与离线检测
+被控端每30秒发送{"type":"ping"}，服务器回复{"type":"pong"}。
+
+服务器若90秒未收到任何消息（包括ping），则主动关闭连接，并更新设备在线状态。
+
+App端可选心跳，但通常由TCP保活机制维持。
+
+5. Tauri被控客户端设计
+5.1 项目结构
+text
+tauri-client/
+├── src/                     # 前端 React
+│   ├── pages/
+│   │   ├── Login.tsx        # 用户登录/注册（连接公网服务器）
+│   │   ├── Dashboard.tsx    # 显示设备状态、CLI会话列表
+│   │   ├── SessionTerminal.tsx # 终端视图（本地或远程指令的实时输出）
+│   └── hooks/
+│       └── useRemoteControl.ts
+├── src-tauri/               # Rust后端
+│   ├── src/
+│   │   ├── main.rs
+│   │   ├── commands/
+│   │   │   ├── cli_manager.rs   # session/create, session/input 等
+│   │   │   ├── device.rs        # 设备注册、获取设备ID
+│   │   │   └── remote.rs        # 启动/停止远程连接
+│   │   ├── remote/
+│   │   │   ├── ws_client.rs     # 主动WebSocket连接逻辑
+│   │   │   ├── message_handler.rs # 处理服务器下发的指令
+│   │   │   └── heartbeat.rs
+│   │   └── cli/
+│   │       ├── session.rs
+│   │       └── process.rs
+│   └── Cargo.toml
+5.2 核心功能实现
+5.2.1 设备身份管理
+首次运行生成UUID，存储于tauri-plugin-store，键名device_id。
+
+用户登录后，保存user_token（JWT），用于后续WebSocket认证。
+
+5.2.2 主动WebSocket连接
+rust
+// 在独立tokio任务中运行
+pub async fn start_remote_connection(
+    server_url: String,
+    user_token: String,
+    device_id: String,
+) -> Result<()> {
+    let url = format!("{}/ws/device?token={}&device_id={}", server_url, user_token, device_id);
+    let (ws, _) = connect_async(url).await?;
+    let (mut sender, mut receiver) = ws.split();
+
+    // 心跳任务
+    let mut ping_interval = interval(Duration::from_secs(30));
+    tokio::spawn(async move {
+        loop {
+            ping_interval.tick().await;
+            sender.send(Message::Text("{\"type\":\"ping\"}".into())).await.ok();
+        }
+    });
+
+    // 接收服务器消息
+    while let Some(Ok(msg)) = receiver.next().await {
+        if let Message::Text(text) = msg {
+            handle_server_message(text, &cli_state).await;
+        }
+    }
+    Ok(())
+}
+5.2.3 处理服务器下发的CLI指令
+rust
+async fn handle_server_message(msg: String, state: &CliState) {
+    let v: Value = serde_json::from_str(&msg).unwrap();
+    match v["type"].as_str() {
+        Some("command") => {
+            let request_id = v["request_id"].as_str().unwrap();
+            let payload = v["payload"].clone();
+            // 执行本地命令
+            let result = execute_local_cli_command(payload).await;
+            // 回送结果
+            send_to_server(Response {
+                type_: "response",
+                request_id,
+                payload: result,
+            }).await;
+        }
+        _ => {}
+    }
+}
+5.2.4 本地CLI管理器
+完全复用原设计中的CliSession结构和session_create等函数，通过tokio::process::Command启动子进程，通过管道读写输入输出。每个会话的stdout/stderr通过异步任务读取，并除了本地UI显示外，还需通过WebSocket推送给服务器（以便转发给App）。
+
+实现方式：在CLI会话创建时，同时注册一个输出回调通道，将每一行输出发送给远程连接模块。
+
+rust
+pub struct CliSession {
+    // ... 原有字段
+    pub remote_output_tx: Option<mpsc::UnboundedSender<String>>,
+}
+
+// 在读取stdout的循环中
+while let Some(line) = stdout_line_rx.recv().await {
+    if let Some(tx) = &session.remote_output_tx {
+        let _ = tx.send(line);
+    }
+    // 同时发送给本地UI
+}
+5.3 UI本地控制与远程控制共存
+编程电脑本身也提供图形界面（Tauri窗口），用户可以直接在电脑上管理CLI，效果与App类似。
+
+本地操作和远程操作共享同一个CliState，数据实时同步。
+
+远程操作时，本地UI会实时显示相同的输出，用户可随时接管。
+
+6. 移动App设计
+6.1 技术实现
+使用Tauri 2.0移动端支持，前端代码与桌面端完全共享（仅需适配响应式布局）。
+
+WebSocket插件：@tauri-apps/plugin-websocket，已在iOS/Android上测试通过。
+
+本地存储：@tauri-apps/plugin-store，保存用户Token、设备列表。
+
+6.2 核心页面
+登录/注册页：调用服务器HTTP API获取JWT。
+
+设备列表页：展示已绑定设备及在线状态，支持扫码添加新设备（二维码由编程电脑客户端生成，包含device_id和临时token）。
+
+会话管理页：选择一个在线设备后，显示该设备上的所有CLI会话（类似桌面端Dashboard）。
+
+终端视图页：与桌面端相同的终端组件，实时显示远程CLI输出，底部输入框发送命令。
+
+6.3 响应式布局适配
+使用CSS Grid + Flex，配合媒体查询检测屏幕宽度。
+
+移动端终端视图需调整字体大小、滚动区域高度，支持虚拟键盘弹出时自动滚动。
+
+7. 通信协议规范
+7.1 外层消息类型
+所有通过WebSocket发送的消息都包含type字段。
+
+type	方向	说明
+ping	C→S	客户端（包括设备和App）发送心跳
+pong	S→C	服务器心跳回应
+register	C→S	设备/App首次连接时注册身份
+command	App→S / S→Device	转发指令
+response	Device→S / S→App	指令执行结果
+event	Device→S / S→App	实时输出或状态变更事件
+7.2 内层JSON-RPC定义（CLI控制）
+方法：session/create, session/kill, session/input, session/list, session/approval
+
+参数及返回值：参考原设计文档，保持不变。
+
+7.3 设备注册流程
+客户端（编程电脑）发送：
+
+json
+{ "type": "register", "device_id": "xxx", "token": "jwt_token" }
+服务器验证JWT，提取user_id，检查device_id是否已绑定给该用户。若未绑定，则创建临时设备记录（user_id为空）。
+
+服务器回复：
+
+json
+{ "type": "registered", "status": "ok" }
+7.4 会话输出推送示例
+json
+{
+  "type": "event",
+  "event": "stdout",
+  "session_id": "sess-123",
+  "data": "Compiling project...\n"
+}
+8. 跨平台适配策略
+差异点	解决方案
+路径分隔符	统一使用std::path::PathBuf，配置目录用directories库
+可执行文件后缀	根据cfg!(target_os = "windows")添加.exe
+环境变量	使用std::env::var_os，路径列表用split_paths
+通配符展开	Windows上需手动展开，使用glob crate
+移动端权限	在tauri.conf.json的capabilities中声明网络、存储等权限
+iOS模拟器限制	WebSocket需使用localhost地址，真机需配置App Transport Security
+9. 安全设计
+安全需求	实现方式
+通信加密	全链路WSS（TLS 1.3），证书由Let's Encrypt提供
+用户认证	JWT + 短期有效（7天），支持刷新token
+设备绑定验证	仅当用户登录后通过App确认绑定，设备端需展示二维码供App扫描
+指令授权	服务器验证目标设备属于当前用户；设备端不额外校验
+防重放攻击	每条指令包含request_id，服务器记录已处理的ID（短时间内）
+敏感信息保护	用户密码bcrypt哈希；API密钥等不在客户端存储，仅运行时从服务器获取
+10. 部署方案
+10.1 公网服务器部署（推荐Docker Compose）
+yaml
+version: '3.8'
+services:
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_DB: cli_remote
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: secure_password
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7-alpine
+    command: redis-server --appendonly yes
+
+  server:
+    build: ./server
+    ports:
+      - "443:443"
+    environment:
+      DATABASE_URL: postgres://admin:secure_password@postgres/cli_remote
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: your_jwt_secret
+      TLS_CERT: /certs/fullchain.pem
+      TLS_KEY: /certs/privkey.pem
+    volumes:
+      - ./certs:/certs:ro
+    depends_on:
+      - postgres
+      - redis
+10.2 编程电脑客户端发布
+Windows: 提供NSIS安装包和便携版.exe。
+
+macOS: 提供.app和.dmg，代码签名。
+
+Linux: 提供.deb、.AppImage。
+
+10.3 App发布
+iOS: 通过TestFlight内测，最终上架App Store。
+
+Android: 生成APK/AAB，上架Google Play或提供直接下载。
+
+10.4 配置示例（客户端连接设置）
+用户首次打开Tauri客户端时，需输入：
+
+服务器地址：wss://your-server.com
+
+用户名/密码（或扫码登录）
+
+11. 项目实施计划
+阶段	时间	交付内容
+Phase 1: 基础框架	第1-2周	公网服务器框架（REST API + WebSocket Hub）；Tauri客户端模板，设备注册与主动连接
+Phase 2: CLI管理核心	第3-4周	本地CLI管理器实现（进程启动、输入输出控制、会话管理）；桌面UI初步
+Phase 3: 远程指令链路	第5-6周	完成App到设备端的指令转发；实时输出推送；心跳与离线检测
+Phase 4: 移动端开发	第7-8周	适配移动端UI，WebSocket集成测试；设备绑定二维码扫描
+Phase 5: 安全与优化	第9周	JWT认证完善，TLS配置；性能压测；错误处理和断线重连
+Phase 6: 测试与文档	第10周	全平台集成测试；用户手册、部署文档；发布beta版本
+12. 附录
+12.1 关键技术依赖清单
+Tauri客户端（Rust部分）
+
+toml
+tauri = { version = "2", features = ["protocol-asset"] }
+tauri-plugin-websocket = "2"
+tauri-plugin-store = "2"
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+directories = "5"
+公网服务器（Rust）
+
+toml
+axum = "0.7"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.21"
+tungstenite = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+jsonrpsee = { version = "0.20", features = ["server"] }
+sqlx = { version = "0.7", features = ["runtime-tokio-native-tls", "postgres"] }
+redis = { version = "0.23", features = ["tokio-comp"] }
+jsonwebtoken = "9"
+bcrypt = "0.15"
+tracing = "0.1"
+12.2 术语表
+被控端：运行在编程电脑上的Tauri客户端，主动连接公网服务器。
+
+控制端：移动App，通过公网服务器发送指令。
+
+设备绑定：将物理设备（编程电脑）与用户账号关联的过程。
+
+会话（Session）：一个CLI子进程的实例，包含其输入输出管道。
+
+中继：公网服务器转发指令和事件的功能模块。
+
+12.3 常见问题及解决方案
+Q1: 编程电脑重启后如何自动恢复连接？
+A: Tauri客户端可设置为开机自启（Windows注册表、macOS LaunchAgent、Linux autostart），并保存最后使用的用户Token和设备ID，启动后自动建立WebSocket连接。
+
+Q2: 多个App同时控制同一台设备？
+A: 支持。服务器将维护设备的订阅者列表，同一设备的输出事件会广播给所有订阅的App。但指令执行需通过request_id保证点对点响应。
+
+Q3: 网络断开后如何重连？
+A: 客户端实现指数退避重连策略（1s, 2s, 4s... 最大60s），重连成功后自动重新注册设备，服务器恢复会话状态。
+
+Q4: CLI输出包含敏感信息（如API Key）？
+A: 建议在服务器端配置敏感词过滤或脱敏规则，或允许用户自定义过滤正则。另外全链路加密已防窃听。
+
+Q5: 如何支持多个AI CLI（如Claude Code、Codex）的差异？
+A: CLI管理器通过配置文件定义每种CLI的启动命令、环境变量、工作目录等。用户可在UI中选择启动哪种CLI。
+
+13. 总结
+本技术方案基于Rust生态和Tauri框架，构建了一套完整的多CLI远程管理系统。通过主动连接架构，实现了内网编程电脑的无公网IP远程控制；通过Tauri 2.0统一客户端，大幅降低了桌面端和移动端的开发维护成本。方案具有以下优势：
+
+安全可靠：全链路加密、设备绑定验证、JWT认证。
+
+跨平台：一套代码支持Windows、macOS、Linux、iOS、Android。
+
+易于部署：公网服务器提供Docker镜像，客户端开箱即用。
+
+扩展性强：可轻松增加对新AI CLI的支持，或将协议扩展到自动化任务编排。
+
+该方案可作为企业内部或个人的AI CLI远程控制基础设施，显著提升开发效率与灵活性。
