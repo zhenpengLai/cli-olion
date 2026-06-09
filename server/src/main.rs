@@ -10,7 +10,7 @@ mod relay;
 mod websocket;
 
 use anyhow::Result;
-use axum::{routing::get, Router};
+use axum::{routing::{get, post}, Router};
 use std::sync::Arc;
 
 /// 全局应用状态
@@ -63,7 +63,9 @@ async fn run() -> Result<()> {
     // 构建路由
     let app = Router::new()
         .route("/health", get(health_check))
-        // Phase 1 后续任务将添加更多路由
+        // 认证
+        .route("/api/auth/register", post(api::auth::register))
+        .route("/api/auth/login", post(api::auth::login))
         .with_state(state);
 
     let bind_addr = config.bind_addr.clone();
