@@ -113,11 +113,10 @@ pub fn spawn_pty(
                     // 读取 .cmd 文件内容，提取实际命令 (通常是 node.exe ...)
                     match std::fs::read_to_string(&resolved_path) {
                         Ok(content) => {
-                            // 检查是否是 npm 生成的 wrapper (特征: 包含 node.exe 路径)
-                            if let Some(node_cmd) = extract_node_command(&content) {
-                                tracing::info!("Parsed .cmd to: {}", node_cmd);
-                                let parts: Vec<String> = shell_words::split(&node_cmd)
-                                    .unwrap_or_else(|_| vec![node_cmd]);
+                            if let Some(exe_cmd) = extract_exe_from_cmd(&content) {
+                                tracing::info!("Parsed .cmd to: {}", exe_cmd);
+                                let parts: Vec<String> = shell_words::split(&exe_cmd)
+                                    .unwrap_or_else(|_| vec![exe_cmd]);
                                 let (exe, cmd_args) = parts.split_first()
                                     .map(|(f, r)| (f.clone(), r.to_vec()))
                                     .unwrap_or_else(|| (command.to_string(), vec![]));
@@ -125,19 +124,25 @@ pub fn spawn_pty(
                                 all_args.extend(args.iter().map(|s| s.to_string()));
                                 (exe, all_args)
                             } else {
-                                // 回退: 用 cmd.exe 执行
-                                let mut cmd_args = vec!["/c".to_string(), "call".to_string()];
-                                cmd_args.push(resolved_path.to_string_lossy().to_string());
-                                cmd_args.extend(args.iter().map(|s| s.to_string()));
-                                ("cmd.exe".to_string(), cmd_args)
+                                // 回退: 用 PowerShell 执行 (比 cmd.exe 更好地处理子进程)
+                                tracing::info!("Falling back to PowerShell for: {}", resolved_path.display());
+                                let mut ps_args = vec![
+                                    "-NoLogo".to_string(),
+                                    "-NoProfile".to_string(),
+                                    "-Command".to_string(),
+                                    format!("& '{}' {}", resolved_path.display(), args.join(" ")),
+                                ];
+                                ("powershell.exe".to_string(), ps_args)
                             }
                         }
                         Err(_) => {
-                            // 无法读取，回退到 cmd.exe
-                            let mut cmd_args = vec!["/c".to_string(), "call".to_string()];
-                            cmd_args.push(resolved_path.to_string_lossy().to_string());
-                            cmd_args.extend(args.iter().map(|s| s.to_string()));
-                            ("cmd.exe".to_string(), cmd_args)
+                            // 无法读取，用 PowerShell 回退
+                            let mut ps_args = vec![
+                                "-NoLogo".to_string(), "-NoProfile".to_string(),
+                                "-Command".to_string(),
+                                format!("& '{}' {}", resolved_path.display(), args.join(" ")),
+                            ];
+                            ("powershell.exe".to_string(), ps_args)
                         }
                     }
                 } else {
@@ -254,33 +259,31 @@ pub fn spawn_pty(
     ))
 }
 
-/// 从 npm 生成的 .cmd wrapper 中提取实际的 node 命令
-/// 例如输入: @echo off\nnode "C:\\...\\cli.js" %*\n
-/// 输出: node "C:\\...\\cli.js"
+/// 从 .cmd/.bat 文件中提取实际的可执行命令
+/// npm wrapper 格式: @echo off\nnode "path\to\cli.js" %*\n
 #[cfg(target_os = "windows")]
-fn extract_node_command(script: &str) -> Option<String> {
+fn extract_exe_from_cmd(script: &str) -> Option<String> {
     for line in script.lines() {
         let trimmed = line.trim();
-        // 跳过注释和空行
-        if trimmed.is_empty() || trimmed.starts_with('@') && trimmed.len() < 5 {
+        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("@echo off") { continue; }
+        // 去掉 @ 前缀
+        let content = trimmed.strip_prefix('@').unwrap_or(trimmed);
+        // 跳过 setlocal / endlocal / set 等环境设置
+        let lower = content.to_lowercase();
+        if lower.starts_with("setlocal") || lower.starts_with("endlocal")
+            || lower.starts_with("set ") || lower.starts_with("goto ")
+            || lower.starts_with("exit ") || lower.starts_with("call ")
+            || lower.starts_with("start ") || lower == "pause" {
             continue;
         }
-        let content = if trimmed.starts_with('@') {
-            &trimmed[1..]
-        } else {
-            trimmed
-        };
-        // 找到包含 node.exe 或 node 的行
-        let lower = content.to_lowercase();
-        if lower.contains("node.exe") || lower.starts_with("node ") || lower.contains("\"node") {
-            // 移除末尾的 %* (batch 参数传递)
-            let cleaned = content
-                .trim_end_matches(" %*")
-                .trim_end_matches("%*")
-                .trim();
-            if !cleaned.is_empty() {
-                return Some(cleaned.to_string());
-            }
+        // 找到真正的可执行命令 (node / python / .exe / .js)
+        let exe = content
+            .replace(" %*", "")
+            .replace("%*", "")
+            .trim()
+            .to_string();
+        if !exe.is_empty() {
+            return Some(exe);
         }
     }
     None
@@ -291,9 +294,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_extract_node_command_npm_wrapper() {
+    fn test_extract_exe_from_cmd_npm_wrapper() {
         let script = "@echo off\r\nnode \"C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n";
-        let result = extract_node_command(script);
+        let result = extract_exe_from_cmd(script);
         assert!(result.is_some());
         let cmd = result.unwrap();
         assert!(cmd.contains("node"));
@@ -302,9 +305,9 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_node_command_empty() {
-        assert!(extract_node_command("").is_none());
-        assert!(extract_node_command("@echo off\npause\n").is_none());
+    fn test_extract_exe_from_cmd_empty() {
+        assert!(extract_exe_from_cmd("").is_none());
+        assert!(extract_exe_from_cmd("@echo off\npause\n").is_none());
     }
 
     #[cfg(target_os = "windows")]
