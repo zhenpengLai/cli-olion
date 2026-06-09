@@ -202,21 +202,13 @@ impl RemoteClient {
                                 tracing::info!("Device registered successfully");
                             }
                             Ok(OuterMessage::Command { request_id, payload, .. }) => {
-                                tracing::info!(
-                                    "Received command: {} (request={})",
-                                    payload.method,
-                                    request_id
-                                );
+                                tracing::info!("Received command: {} (request={})", payload.method, request_id);
 
-                                // 处理指令
                                 let response = super::message_handler::handle_command(
-                                    &cli_manager,
-                                    &device_id,
-                                    &request_id,
-                                    &payload,
+                                    &cli_manager, &device_id, &request_id, &payload,
                                 ).await;
 
-                                // 回送响应（通过 command_tx 转发到主循环）
+                                // 通过 command_tx 发送响应 (由发送任务转发到 WS)
                                 let resp_msg = OuterMessage::response(&request_id, response);
                                 let _ = command_tx.send(resp_msg);
                             }

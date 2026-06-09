@@ -31,22 +31,25 @@ export default function DeviceControl() {
   }, [send, deviceId]);
 
   // WebSocket connection
+  const mountedRef = useRef(true);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   useEffect(() => {
     if (!deviceId||!serverUrl||!token) return;
-    const wsUrl = serverUrl.replace("https://","wss://").replace("http://","ws://");
-    const ws = new WebSocket(`${wsUrl}/ws/app?token=${token}`);
+    const ws = new WebSocket(serverUrl.replace("https://","wss://").replace("http://","ws://")+`/ws/app?token=${token}`);
     wsRef.current = ws;
-    ws.onopen = () => { send({type:"subscribe",device_id:deviceId}); sendCmd("session/list"); };
+    let opened = false;
+    ws.onopen = () => { opened = true; send({type:"subscribe",device_id:deviceId}); sendCmd("session/list"); };
     ws.onmessage = (e) => {
       try {
         const m = JSON.parse(e.data);
-        if (m.type==="response" && m.payload?.result) {
-          const r = m.payload.result;
-          if (Array.isArray(r)) setSessions(r.map((s:any)=>({id:s.id,name:s.name||s.cli_type,cli_type:s.cli_type,status:s.status,working_dir:s.working_dir})));
-        }
+        if (m.type==="response" && m.payload?.result && Array.isArray(m.payload.result))
+          setSessions(m.payload.result.map((s:any)=>({id:s.id,name:s.name||s.cli_type,cli_type:s.cli_type,status:s.status,working_dir:s.working_dir})));
       } catch {}
     };
-    return () => { ws.close(); };
+    return () => {
+      ws.onopen = null; ws.onmessage = null;
+      if (opened || ws.readyState===WebSocket.OPEN) ws.close();
+    };
   }, [deviceId, serverUrl, token, send, sendCmd]);
 
   // Poll sessions every 3s
