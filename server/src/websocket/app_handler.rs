@@ -83,6 +83,7 @@ async fn handle_app_socket(
     // 接收任务
     let app_id_recv = app_conn_id.clone();
     let hub_recv = hub.clone();
+    let state_recv = state.clone();
 
     let mut recv_task = tokio::spawn(async move {
         while let Some(msg_result) = ws_receiver.next().await {
@@ -113,14 +114,30 @@ async fn handle_app_socket(
                             payload,
                             ..
                         }) => {
-                            tracing::debug!(
-                                "App {} command for device {}: {} ({})",
-                                app_id_recv,
-                                target_device,
-                                payload.method,
-                                request_id
-                            );
-                            // Phase 3: relay/forwarder.rs 实现真正的转发逻辑
+                            // 通过 forwarder 转发指令到目标设备
+                            let result = crate::relay::forwarder::forward_command(
+                                &hub_recv,
+                                &state_recv.db_pool,
+                                &state_recv.redis_conn,
+                                &claims.sub,
+                                &app_id_recv,
+                                &target_device,
+                                &request_id,
+                                &text_str,
+                            ).await;
+
+                            if let Err(e) = result {
+                                tracing::warn!(
+                                    "Forward error for request {}: {:?}",
+                                    request_id,
+                                    e
+                                );
+                                // 向 App 返回错误
+                                let err_msg = e.to_rpc_error(payload.id);
+                                if let Ok(json) = err_msg.to_json() {
+                                    let _ = hub_recv.send_to_app(&app_id_recv, json).await;
+                                }
+                            }
                         }
                         Ok(other) => {
                             tracing::debug!("App {} sent: {:?}", app_id_recv, other);

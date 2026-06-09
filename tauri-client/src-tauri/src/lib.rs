@@ -29,6 +29,10 @@ pub fn run() {
             };
             app.manage(cli_state);
 
+            // 初始化 RemoteState
+            let remote_state = commands::remote::RemoteState::new();
+            app.manage(remote_state);
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -44,6 +48,9 @@ pub fn run() {
             commands::cli_manager::get_cli_configs,
             commands::cli_manager::resize_session,
             commands::cli_manager::subscribe_session_output,
+            commands::remote::start_remote_connection,
+            commands::remote::stop_remote_connection,
+            commands::remote::get_connection_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

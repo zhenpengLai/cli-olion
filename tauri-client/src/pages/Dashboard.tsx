@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
 import SessionList from "../components/SessionList";
+import { useRemoteControl } from "../hooks/useRemoteControl";
 import "./Dashboard.css";
 
 interface CliConfig {
@@ -27,6 +28,7 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const navigate = useNavigate();
+  const remote = useRemoteControl();
 
   // 加载 CLI 配置
   const loadConfigs = useCallback(async () => {
@@ -95,6 +97,24 @@ export default function Dashboard() {
       <header className="dashboard-header">
         <h1>CLI Remote Manager</h1>
         <div className="header-info">
+          <span className={`remote-status status-${remote.status.toLowerCase()}`}>
+            {remote.status === "Connected" ? "🟢 已连接" :
+             remote.status === "Connecting" ? "🟡 连接中" :
+             remote.status === "Reconnecting" ? "🟠 重连中" : "⚫ 未连接"}
+          </span>
+          {!remote.isConnected ? (
+            <button
+              className="btn-connect"
+              onClick={remote.connect}
+              disabled={remote.loading}
+            >
+              {remote.loading ? "..." : "连接服务器"}
+            </button>
+          ) : (
+            <button className="btn-disconnect" onClick={remote.disconnect}>
+              断开
+            </button>
+          )}
           <span className="session-count">
             {sessions.length} 个活跃会话
           </span>

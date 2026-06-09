@@ -24,6 +24,39 @@
   font-size: 14px;
 }
 
+.remote-status {
+  font-size: 13px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  margin-right: 8px;
+}
+
+.status-connected { background: rgba(0,212,170,0.15); color: var(--accent); }
+.status-connecting { background: rgba(255,165,2,0.15); color: var(--warning); }
+.status-reconnecting { background: rgba(255,165,2,0.15); color: var(--warning); }
+.status-disconnected { background: rgba(160,160,160,0.15); color: var(--text-secondary); }
+
+.btn-connect,
+.btn-disconnect {
+  padding: 4px 12px;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+  margin-right: 12px;
+}
+
+.btn-connect {
+  background: var(--accent);
+  color: var(--bg-primary);
+  border: none;
+}
+
+.btn-disconnect {
+  background: transparent;
+  color: var(--danger);
+  border: 1px solid var(--danger);
+}
+
 .dashboard-content {
   flex: 1;
   overflow-y: auto;

@@ -4423,6 +4423,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "directories",
+ "futures-util",
  "portable-pty",
  "serde",
  "serde_json",
@@ -4432,6 +4433,7 @@ dependencies = [
  "tauri-plugin-store",
  "tauri-plugin-websocket",
  "tokio",
+ "tokio-tungstenite 0.24.0",
  "tracing",
  "uuid",
 ]

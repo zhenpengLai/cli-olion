@@ -142,6 +142,7 @@ async fn handle_device_socket(
     // 接收任务
     let device_id_recv = device_id.clone();
     let hub_recv = hub.clone();
+    let state_recv = state.clone();
 
     let mut recv_task = tokio::spawn(async move {
         let mut last_msg_time = tokio::time::Instant::now();
@@ -169,11 +170,19 @@ async fn handle_device_socket(
                                         hub_recv.send_to_device(&device_id_recv, json).await.ok();
                                     }
                                 }
-                                Ok(shared::protocol::OuterMessage::Response { request_id, payload }) => {
-                                    tracing::debug!(
-                                        "Device {} response for {}: {:?}",
-                                        device_id_recv, request_id, payload
-                                    );
+                                Ok(shared::protocol::OuterMessage::Response { request_id, payload: _payload }) => {
+                                    // 通过 forwarder 将响应回传给发起请求的 App
+                                    if let Err(e) = crate::relay::forwarder::forward_response(
+                                        &hub_recv,
+                                        &state_recv.redis_conn,
+                                        &request_id,
+                                        &text_str,
+                                    ).await {
+                                        tracing::warn!(
+                                            "Failed to forward response {}: {:?}",
+                                            request_id, e
+                                        );
+                                    }
                                 }
                                 Ok(shared::protocol::OuterMessage::Event { event_kind, session_id, data }) => {
                                     let event_msg = shared::protocol::OuterMessage::event(
