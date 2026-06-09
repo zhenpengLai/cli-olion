@@ -81,7 +81,6 @@ export function useTerminal({ sessionId }: UseTerminalOptions) {
   }, [sessionId]);
 
   const focus = useCallback(() => terminalRef.current?.focus(), []);
-  const fit = useCallback(() => terminalRef.current?.fitAddon?.fit(), []);
 
-  return { containerRef, focus, fit };
+  return { containerRef, focus };
 }
