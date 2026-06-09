@@ -7,54 +7,6 @@ use tauri::{AppHandle, Emitter};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use std::io::Read;
 
-/// 渲染增强: Claude Code 工具调用高亮标记
-/// - Edit/Write: 文件操作加绿色前缀标记
-/// - 长消息: 添加折叠标记 [展开/收起]
-fn enhance_output(text: &str) -> String {
-    let mut result = String::with_capacity(text.len() + 200);
-    let lines: Vec<&str> = text.lines().collect();
-
-    // 检测 Claude Code 工具调用模式并添加视觉标记
-    let mut in_tool_output = false;
-    let mut line_count = 0;
-
-    for line in &lines {
-        line_count += 1;
-
-        // Edit 工具: 文件修改
-        if line.contains("Edit") && (line.contains("modified") || line.contains("created") || line.contains("@@")) {
-            result.push_str("\x1b[1;32m"); // 绿色加粗
-            result.push_str(line);
-            result.push_str("\x1b[0m\n");
-            in_tool_output = true;
-        }
-        // Write 工具: 新文件
-        else if line.contains("Write") && (line.contains("created") || line.contains("wrote")) {
-            result.push_str("\x1b[1;36m"); // 青色加粗
-            result.push_str(line);
-            result.push_str("\x1b[0m\n");
-            in_tool_output = true;
-        }
-        // Bash 工具: 命令执行
-        else if line.contains("Bash") && (line.contains("Running") || line.contains("Command")) {
-            result.push_str("\x1b[1;33m"); // 黄色加粗
-            result.push_str(line);
-            result.push_str("\x1b[0m\n");
-        }
-        // 长输出折叠标记 (超过 50 行连续无标记输出)
-        else {
-            if line_count > 50 && !in_tool_output {
-                if line_count == 51 {
-                    result.push_str("\x1b[2;37m─── 长输出 (继续滚动查看) ───\x1b[0m\n");
-                }
-            }
-            result.push_str(line);
-            result.push('\n');
-        }
-    }
-    result
-}
-
 /// 创建会话 (Klaudio Panels 方式: PTY → base64 → Tauri event)
 #[tauri::command]
 pub async fn create_session(
@@ -141,8 +93,7 @@ pub async fn create_session(
                 Ok(n) => {
                     let b64 = engine.encode(&buf[..n]);
                     let _ = app_read.emit(&format!("pty:data:{}", sess_id), &b64);
-                    let raw_text = String::from_utf8_lossy(&buf[..n]).to_string();
-                    let text = enhance_output(&raw_text);
+                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
                     let _ = bcast.send((sess_id.clone(), text));
                     if let Ok(mut b) = out_buf_thread.lock() {
                         b.extend_from_slice(&buf[..n]);
