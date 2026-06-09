@@ -145,15 +145,6 @@ pub async fn kill_session(
         .map_err(|e| format!("断开会话失败: {}", e))
 }
 
-/// 完全删除会话记录
-#[tauri::command]
-pub async fn remove_session(
-    state: tauri::State<'_, CliState>,
-    session_id: String,
-) -> Result<(), String> {
-    state.manager.remove(&session_id).await;
-    Ok(())
-}
 
 #[tauri::command]
 pub async fn list_sessions(

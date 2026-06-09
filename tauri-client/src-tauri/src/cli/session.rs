@@ -398,39 +398,18 @@ impl CliManager {
         Ok(())
     }
 
-    /// 断开会话 (保留会话记录,可重新连接)
+    /// 终止并删除会话
     pub async fn kill(&self, session_id: &str) -> Result<()> {
-        let sessions = self.sessions.read().await;
-        let session = sessions
-            .get(session_id)
+        let mut sessions = self.sessions.write().await;
+        let mut session = sessions
+            .remove(session_id)
             .with_context(|| format!("Session not found: {}", session_id))?;
-
-        // Kill 子进程
+        session._master.take();
         if let Ok(mut child) = session.process.child.lock() {
             let _ = child.kill();
         }
-        drop(sessions);
-
-        // 标记状态为 Exited
-        let mut sessions = self.sessions.write().await;
-        if let Some(s) = sessions.get_mut(session_id) {
-            s.info.status = SessionStatus::Exited;
-            s._master.as_ref().map(|_| ()); // keep master ref
-        }
-        tracing::info!("Session {} disconnected", session_id);
+        tracing::info!("Session {} killed", session_id);
         Ok(())
-    }
-
-    /// 完全删除会话记录
-    pub async fn remove(&self, session_id: &str) {
-        let mut sessions = self.sessions.write().await;
-        if let Some(mut s) = sessions.remove(session_id) {
-            s._master.take();
-            if let Ok(mut child) = s.process.child.lock() {
-                let _ = child.kill();
-            }
-        }
-        tracing::info!("Session {} removed", session_id);
     }
 
     /// 获取当前会话数
@@ -644,15 +623,7 @@ mod tests {
         let manager = setup_manager();
         let session_id = manager.create("shell", None, 80, 24).await.unwrap();
         assert_eq!(manager.count().await, 1);
-
         manager.kill(&session_id).await.unwrap();
-        // kill 仅标记 Exited, 会话保留用于重连
-        assert_eq!(manager.count().await, 1);
-        let info = manager.get(&session_id).await.unwrap();
-        assert_eq!(info.status, SessionStatus::Exited);
-
-        // remove 才彻底删除
-        manager.remove(&session_id).await;
         assert_eq!(manager.count().await, 0);
     }
 

@@ -80,18 +80,20 @@
 .sess-item:hover .sess-remove { opacity:1; }
 .sess-remove:hover { background:rgba(255,71,87,.15); color:var(--danger); }
 
-/* History panel */
-.hist-panel { border-top: 1px solid rgba(255,255,255,.05); }
-.hist-toggle { width:100%; padding:10px 16px; background:transparent; border:none; color:var(--text-secondary); font-size:12px; cursor:pointer; display:flex; align-items:center; gap:6px; }
-.hist-toggle:hover { color:var(--accent); }
-.hist-arrow { margin-left:auto; font-size:10px; transition:transform .15s; }
-.hist-arrow.open { transform:rotate(90deg); }
-.hist-list { padding:0 12px 8px; max-height:200px; overflow-y:auto; }
-.hist-dir-row { display:flex; gap:4px; margin-bottom:6px; }
-.hist-dir-inp { flex:1; padding:6px 8px; background:var(--bg-primary); border:1px solid var(--border); border-radius:4px; color:var(--text-primary); font-size:11px; }
-.hist-refresh { padding:6px 10px; background:var(--bg-primary); border:1px solid var(--border); border-radius:4px; cursor:pointer; font-size:12px; }
-.hist-empty { color:var(--text-secondary); font-size:11px; padding:8px; text-align:center; }
-.hist-item { padding:6px 10px; border-radius:4px; cursor:pointer; display:flex; flex-direction:column; gap:2px; margin-bottom:4px; }
-.hist-item:hover { background:rgba(0,212,170,.08); }
-.hist-time { font-size:10px; color:var(--text-secondary); }
-.hist-summary { font-size:11px; color:var(--text-primary); overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+/* Directory panel */
+.dir-list { flex:1; overflow-y:auto; border-top:1px solid rgba(255,255,255,.05); padding:8px 0; }
+.sec-title { padding:8px 16px 4px; font-size:11px; color:var(--text-secondary); text-transform:uppercase; letter-spacing:1px; }
+.dir-item { display:flex; align-items:center; gap:6px; padding:6px 16px; cursor:pointer; }
+.dir-item:hover { background:rgba(255,255,255,.04); }
+.dir-arrow { font-size:10px; color:var(--text-secondary); transition:transform .15s; width:12px; }
+.dir-arrow.open { transform:rotate(90deg); }
+.dir-name { font-size:13px; font-weight:500; }
+.dir-path { font-size:10px; color:var(--text-secondary); margin-left:auto; overflow:hidden;text-overflow:ellipsis;white-space:nowrap; max-width:100px; }
+.dir-sessions { padding-left:22px; padding-right:12px; }
+.dir-empty { padding:4px 0; font-size:11px; color:var(--text-secondary); }
+.dir-sess { padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px; display:flex; gap:8px; margin-bottom:2px; }
+.dir-sess:hover { background:rgba(0,212,170,.08); }
+.dir-sess-time { color:var(--text-secondary); white-space:nowrap; font-size:10px; }
+.dir-sess-text { color:var(--accent); overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+
+.sess-list { overflow-y:auto; flex-shrink:0; }
