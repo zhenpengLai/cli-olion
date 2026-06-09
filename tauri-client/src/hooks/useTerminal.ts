@@ -18,8 +18,8 @@ export function useTerminal({ sessionId, onOutput }: UseTerminalOptions) {
   const initializedRef = useRef(false);
 
   // 初始化 xterm.js
-  const initTerminal = useCallback(() => {
-    if (initializedRef.current || !containerRef.current) return;
+  const initTerminal = useCallback((): (() => void) | undefined => {
+    if (initializedRef.current || !containerRef.current) return undefined;
     initializedRef.current = true;
 
     const term = new Terminal({
@@ -113,7 +113,7 @@ export function useTerminal({ sessionId, onOutput }: UseTerminalOptions) {
   useEffect(() => {
     const cleanup = initTerminal();
     return () => {
-      cleanup?.then((fn) => fn?.());
+      cleanup?.();
       initializedRef.current = false;
       terminalRef.current = null;
     };
