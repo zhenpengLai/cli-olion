@@ -10,7 +10,7 @@ mod relay;
 mod websocket;
 
 use anyhow::Result;
-use axum::{routing::{get, post}, Router};
+use axum::{middleware, routing::{get, post}, Router};
 use std::sync::Arc;
 
 /// 全局应用状态
@@ -63,9 +63,35 @@ async fn run() -> Result<()> {
     // 构建路由
     let app = Router::new()
         .route("/health", get(health_check))
-        // 认证
+        // 认证（公开端点）
         .route("/api/auth/register", post(api::auth::register))
         .route("/api/auth/login", post(api::auth::login))
+        // 设备管理（需 JWT 认证）
+        .route(
+            "/api/devices",
+            post(api::device::register_device)
+                .get(api::device::list_devices)
+                .route_layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    api::middleware::jwt_auth,
+                )),
+        )
+        .route(
+            "/api/devices/{device_id}",
+            get(api::device::get_device)
+                .route_layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    api::middleware::jwt_auth,
+                )),
+        )
+        .route(
+            "/api/devices/{device_id}/bind",
+            post(api::device::bind_device)
+                .route_layer(middleware::from_fn_with_state(
+                    state.clone(),
+                    api::middleware::jwt_auth,
+                )),
+        )
         .with_state(state);
 
     let bind_addr = config.bind_addr.clone();

@@ -72,7 +72,8 @@ mod tests {
     where
         F: FnOnce(),
     {
-        let _lock = ENV_TEST_MUTEX.lock().unwrap();
+        // 处理 Mutex 被 should_panic 测试毒化的情况
+        let _lock = ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
 
         // 保存并设置环境变量
         let mut saved: Vec<(&str, Option<String>)> = Vec::new();
@@ -164,12 +165,11 @@ mod tests {
     #[test]
     #[should_panic(expected = "DATABASE_URL must be set")]
     fn test_missing_required_fields_panics() {
-        let _lock = ENV_TEST_MUTEX.lock().unwrap();
+        let _lock = ENV_TEST_MUTEX.lock().unwrap_or_else(|e| e.into_inner());
 
         // 清除必填项
         std::env::remove_var("DATABASE_URL");
         std::env::remove_var("JWT_SECRET");
         let _config = ServerConfig::from_env();
-        // 不会执行到这里，但最终恢复由 drop(_lock) 之前的其他测试覆盖
     }
 }
