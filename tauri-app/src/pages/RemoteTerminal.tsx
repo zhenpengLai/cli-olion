@@ -5,7 +5,6 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import "./RemoteTerminal.css";
 
-const CLI_ICONS: Record<string,string> = { claude:"🧠", codex:"💻", gemini:"💎", shell:"⬛" };
 interface SessionInfo { id:string; name:string; cli_type:string; status:string; working_dir:string; }
 
 export default function RemoteTerminal() {
@@ -13,56 +12,59 @@ export default function RemoteTerminal() {
   const querySid = new URLSearchParams(window.location.hash.split("?")[1]||"").get("sid")||"";
   const navigate = useNavigate();
   const containerRef = useRef<HTMLDivElement>(null);
-  const termRef = useRef<Terminal | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
-  const [activeSid, setActiveSid] = useState(querySid);
+  const [activeSid] = useState(querySid);
   const [inputText, setInputText] = useState("");
+  const [connected, setConnected] = useState(false);
 
   const serverUrl = localStorage.getItem("serverUrl")||"";
   const token = localStorage.getItem("token")||"";
 
-  const send = (d:any) => { wsRef.current?.readyState===WebSocket.OPEN && wsRef.current.send(JSON.stringify(d)); };
+  const send = (d:any) => { if (wsRef.current?.readyState===WebSocket.OPEN) wsRef.current.send(JSON.stringify(d)); };
 
-  // WebSocket
+  // WebSocket — use ref to avoid StrictMode double-connect
+  const wsConnected = useRef(false);
   useEffect(() => {
-    if (!deviceId||!serverUrl||!token) return;
+    if (!deviceId||!serverUrl||!token||wsConnected.current) return;
+    wsConnected.current = true;
     const ws = new WebSocket(serverUrl.replace("https://","wss://").replace("http://","ws://")+`/ws/app?token=${token}`);
-    ws.onopen = () => send({type:"subscribe",device_id:deviceId});
+    ws.onopen = () => { setConnected(true); send({type:"subscribe",device_id:deviceId}); };
+    ws.onclose = () => { setConnected(false); wsConnected.current = false; };
     wsRef.current = ws;
-    return () => { ws.onopen=ws.onmessage=null; ws.close(); };
+    return () => { ws.onopen = ws.onclose = null; };
   }, [deviceId, serverUrl, token]);
 
   // xterm
   useEffect(() => {
-    if (!containerRef.current || !activeSid) return;
+    if (!containerRef.current || !activeSid || !connected) return;
     const el = containerRef.current;
-    if (el.children.length>0) return; // already initialized
+    if (el.querySelector(".xterm")) return;
 
-    const term = new Terminal({ cursorBlink:true, fontSize:14, fontFamily:'Menlo,monospace',
-      theme:{background:"#0f0f23",foreground:"#e0e0e0",cursor:"#00d4aa"}, scrollback:5000, convertEol:true });
+    const term = new Terminal({
+      cursorBlink:true, fontSize:14, fontFamily:'Menlo,monospace',
+      theme:{background:"#0f0f23",foreground:"#e0e0e0",cursor:"#00d4aa"},
+      scrollback:5000, convertEol:true, rows:24, cols:80,
+    });
     const fit = new FitAddon(); term.loadAddon(fit);
     term.open(el); fit.fit();
-    term.onData(d=>{ if(activeSid){ const m={type:"command",target_device:deviceId||"",request_id:`r${Date.now()}`,id:Date.now(),method:"session/input",params:{session_id:activeSid,data:d}}; send(m); }});
 
-    // stdout handler on WS
+    term.onData(d=>{ send({type:"command",target_device:deviceId||"",request_id:`r${Date.now()}`,id:Date.now(),method:"session/input",params:{session_id:activeSid,data:d}}); });
+
+    const obs = new ResizeObserver(()=>fit.fit());
+    obs.observe(el);
+
+    // Attach stdout to WS
     const ws = wsRef.current;
     if (ws) {
       const prev = ws.onmessage;
       ws.onmessage = (e) => {
         prev?.call(ws, e);
-        try {
-          const m = JSON.parse(e.data);
-          if (m.type==="event" && m.session_id===activeSid && m.data) term.write(m.data);
-        } catch {}
+        try { const m=JSON.parse(e.data); if(m.type==="event"&&m.session_id===activeSid) term.write(m.data||""); } catch {}
       };
     }
 
-    const obs = new ResizeObserver(()=>fit.fit());
-    obs.observe(el);
-    termRef.current = term;
-
     return () => { obs.disconnect(); term.dispose(); };
-  }, [activeSid, containerRef.current]);
+  }, [activeSid, connected]);
 
   const handleSend = () => {
     if (!inputText.trim()||!activeSid) return;
@@ -74,7 +76,7 @@ export default function RemoteTerminal() {
     <div className="remote-terminal-page">
       <header className="rt-header">
         <button className="btn-back" onClick={()=>navigate("/devices")}>←</button>
-        <span className="rt-title">{deviceId?.slice(0,12)}... — {activeSid?.slice(0,8)||"无会话"}</span>
+        <span className="rt-title">{deviceId?.slice(0,12)}... — {activeSid?.slice(0,8)||"无会话"} {connected?"":"(断开)"}</span>
       </header>
       <div className="rt-body" ref={containerRef} />
       <div className="rt-input-bar">
