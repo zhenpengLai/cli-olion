@@ -391,7 +391,8 @@ impl CliManager {
             .remove(session_id)
             .with_context(|| format!("Session not found: {}", session_id))?;
 
-        session.process.child.kill()
+        let mut child = session.process.child.lock().unwrap();
+        child.kill()
             .with_context(|| format!("Failed to kill session {}", session_id))?;
         session.info.status = SessionStatus::Killed;
         tracing::info!("Session {} killed", session_id);
@@ -432,12 +433,12 @@ impl CliManager {
         Ok(len)
     }
 
-    /// 注册外部创建的 PTY session (Klaudio Panels 方式)
+    /// 注册外部创建的 PTY session
     pub async fn register_session(
         &self,
         session_id: &str,
         writer: Box<dyn std::io::Write + Send>,
-        mut child: Box<dyn portable_pty::Child + Send + Sync>,
+        child: std::sync::Arc<std::sync::Mutex<Box<dyn portable_pty::Child + Send + Sync>>>,
         work_dir: &std::path::Path,
         cli_type: &str,
     ) {

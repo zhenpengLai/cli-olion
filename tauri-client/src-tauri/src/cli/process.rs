@@ -16,8 +16,8 @@ use tokio::sync::mpsc;
 
 /// 已启动的 PTY 进程句柄
 pub struct PtyProcess {
-    /// 子进程（用于 wait/kill）
-    pub child: Box<dyn portable_pty::Child + Send + Sync>,
+    /// 子进程（Arc 包装，主线程和 kill 线程共享）
+    pub child: std::sync::Arc<std::sync::Mutex<Box<dyn portable_pty::Child + Send + Sync>>>,
     /// PTY 主端写入器
     pub writer: Arc<Mutex<Box<dyn Write + Send>>>,
     /// 进程 ID
@@ -58,12 +58,14 @@ impl PtyProcess {
 
     /// 终止子进程
     pub fn kill(&mut self) -> Result<()> {
-        self.child.kill().context("Failed to kill child process")
+        let mut child = self.child.lock().unwrap();
+        child.kill().context("Failed to kill child process")
     }
 
     /// 等待子进程退出
     pub fn wait(&mut self) -> Result<u32> {
-        let exit_code = self.child.wait().context("Failed to wait for child process")?;
+        let mut child = self.child.lock().unwrap();
+        let exit_code = child.wait().context("Failed to wait for child process")?;
         Ok(exit_code.exit_code() as u32)
     }
 }
@@ -216,6 +218,8 @@ pub fn spawn_pty(
         }
         tracing::info!("PTY reader ended, total {} bytes for pid {}", total_bytes, pid);
     });
+
+    let child = std::sync::Arc::new(std::sync::Mutex::new(child));
 
     Ok((
         PtyProcess {

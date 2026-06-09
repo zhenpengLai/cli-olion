@@ -58,14 +58,6 @@ pub async fn create_session(
     for a in &spawn_args { cmd.arg(a); }
     cmd.cwd(&work_dir);
     cmd.env("TERM", "xterm-256color");
-    cmd.env("COLORTERM", "truecolor");
-    // 继承父进程环境 (Klaudio Panels 方式: 传递完整 shell 环境)
-    for (k, v) in std::env::vars() {
-        // 跳过可能干扰的变量
-        if !k.starts_with("CLAUDECODE_") && !k.starts_with("CLAUDE_CODE_") {
-            cmd.env(&k, &v);
-        }
-    }
 
     let child = pair.slave.spawn_command(cmd)
         .map_err(|e| format!("spawn: {}", e))?;
@@ -97,16 +89,36 @@ pub async fn create_session(
         let _ = app_read.emit(&format!("pty:exit:{}", emit_id), 0i32);
     });
 
+    // 用 Arc 保持 child 存活
+    let child = std::sync::Arc::new(std::sync::Mutex::new(child));
+
     // 存储 session 信息用于输入/终止
     state.manager.register_session(
         &session_id,
         writer,
-        child,
+        child.clone(),
         &work_dir,
         &cli_type,
     ).await;
 
-    tracing::info!("Session {} created via PTY (Klaudio method)", session_id);
+    // 重要: 在后台等待进程退出（保持 Arc 引用）
+    let sid = session_id.clone();
+    let app_exit = app.clone();
+    std::thread::spawn(move || {
+        let mut c = child.lock().unwrap();
+        match c.wait() {
+            Ok(s) => {
+                let code = s.exit_code() as i32;
+                tracing::info!("PTY child session={} exited code={}", sid, code);
+            }
+            Err(e) => {
+                tracing::warn!("PTY child session={} wait error: {:?}", sid, e);
+            }
+        }
+        let _ = app_exit.emit(&format!("pty:exit:{}", sid), 0i32);
+    });
+
+    tracing::info!("Session {} created via PTY", session_id);
     Ok(session_id)
 }
 
