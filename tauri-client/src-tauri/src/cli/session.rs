@@ -531,27 +531,32 @@ impl CliManager {
                                             .to_string()
                                     })
                                     .unwrap_or_default();
-                                // 解析 JSONL 第一行获取摘要
+                                // 解析 JSONL: 提取第一个 user 消息作为会话名称
                                 let summary = std::fs::read_to_string(&path).ok()
                                     .and_then(|content| {
-                                        content.lines().next()
-                                            .and_then(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                                        // 找第一条 type=user 的消息作为会话标题
+                                        content.lines()
+                                            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                                            .find(|v| v.get("type").and_then(|t| t.as_str()) == Some("user"))
                                             .and_then(|v| v.get("message").cloned())
                                             .map(|msg| {
-                                                let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("");
-                                                let text = msg.get("content").map(|c| {
+                                                msg.get("content").map(|c| {
                                                     if let Some(arr) = c.as_array() {
                                                         arr.iter()
                                                             .filter_map(|item| item.get("text").and_then(|t| t.as_str()))
                                                             .collect::<Vec<_>>()
                                                             .join(" ")
                                                     } else { c.as_str().unwrap_or("").to_string() }
-                                                }).unwrap_or_default();
-                                                let preview = if text.len() > 60 { format!("{}...", &text[..60]) } else { text };
-                                                format!("[{}] {}", role, preview)
+                                                }).unwrap_or_else(|| "[No content]".to_string())
                                             })
                                     })
-                                    .unwrap_or_default();
+                                    .unwrap_or_else(|| format!("Session {}", sid.chars().take(8).collect::<String>()));
+
+                                let summary = if summary.len() > 80 {
+                                    format!("{}...", &summary[..77])
+                                } else {
+                                    summary
+                                };
                                 results.push(DirectorySession { id: sid, modified, summary });
                             }
                         }
