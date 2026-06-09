@@ -16,6 +16,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, mpsc, RwLock};
 
+/// 目录下的历史会话
+#[derive(Debug, Clone, Serialize)]
+pub struct DirectorySession {
+    pub id: String,
+    pub modified: String,
+}
+
 /// CLI 配置模板
 #[derive(Debug, Clone, Serialize)]
 pub struct CliConfig {
@@ -42,6 +49,7 @@ pub enum SessionStatus {
 #[derive(Debug, Clone, Serialize)]
 pub struct SessionInfo {
     pub id: String,
+    pub name: String,
     pub cli_type: String,
     pub status: SessionStatus,
     pub working_dir: String,
@@ -214,6 +222,7 @@ impl CliManager {
 
         let info = SessionInfo {
             id: session_id.clone(),
+            name: cli_type.to_string(),
             cli_type: cli_type.to_string(),
             status: SessionStatus::Running,
             working_dir: work_dir.to_string_lossy().to_string(),
@@ -342,6 +351,7 @@ impl CliManager {
 
         let info = SessionInfo {
             id: session_id.clone(),
+            name: cli_type.to_string(),
             cli_type: cli_type.to_string(),
             status: SessionStatus::Running,
             working_dir: work_dir.to_string_lossy().to_string(),
@@ -447,10 +457,12 @@ impl CliManager {
         master: Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>,
         work_dir: &std::path::Path,
         cli_type: &str,
+        name: &str,
     ) {
         let writer = Arc::new(Mutex::new(writer));
         let info = SessionInfo {
             id: session_id.to_string(),
+            name: name.to_string(),
             cli_type: cli_type.to_string(),
             status: SessionStatus::Running,
             working_dir: work_dir.to_string_lossy().to_string(),
@@ -468,6 +480,55 @@ impl CliManager {
             _master: Some(master),
         };
         self.sessions.write().await.insert(session_id.to_string(), session);
+    }
+
+    /// 重命名会话
+    pub async fn rename(&self, session_id: &str, new_name: &str) -> Result<()> {
+        let sessions = self.sessions.read().await;
+        let session = sessions.get(session_id)
+            .with_context(|| format!("Session not found: {}", session_id))?;
+        // SessionInfo is stored by value, need to update
+        drop(sessions);
+        let mut sessions = self.sessions.write().await;
+        if let Some(s) = sessions.get_mut(session_id) {
+            s.info.name = new_name.to_string();
+        }
+        Ok(())
+    }
+
+    /// 列出指定目录下的 Claude Code 历史会话
+    pub async fn list_directory_sessions(&self, dir: &str) -> Vec<DirectorySession> {
+        let mut results = Vec::new();
+        // Claude Code stores sessions at ~/.claude/projects/{hash}/
+        let home = dirs_next::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+        let dir_path = std::path::Path::new(dir);
+        let project_hash = dir_path.to_string_lossy().replace([':', '/', '\\'], "-").replace("--", "-");
+        let sessions_dir = home.join(".claude").join("projects").join(&project_hash);
+
+        if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().map_or(false, |e| e == "jsonl") {
+                    if let Some(stem) = path.file_stem() {
+                        let sid = stem.to_string_lossy().to_string();
+                        let modified = path.metadata().ok()
+                            .and_then(|m| m.modified().ok())
+                            .map(|t| {
+                                let d = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+                                chrono::DateTime::from_timestamp(d.as_secs() as i64, 0)
+                                    .unwrap_or_default()
+                                    .format("%Y-%m-%d %H:%M")
+                                    .to_string()
+                            })
+                            .unwrap_or_default();
+                        results.push(DirectorySession { id: sid, modified });
+                    }
+                }
+            }
+        }
+        results.sort_by(|a, b| b.modified.cmp(&a.modified));
+        results.truncate(20);
+        results
     }
 
     /// 获取会话的 broadcast 发送端（用于添加新的订阅）

@@ -17,6 +17,7 @@ pub async fn create_session(
     cols: u16,
     rows: u16,
     extra_args: Option<Vec<String>>,
+    session_name: Option<String>,
 ) -> Result<String, String> {
     let config = state.manager.get_cli_config(&cli_type).await
         .ok_or_else(|| format!("Unknown CLI type: {}", cli_type))?;
@@ -28,7 +29,7 @@ pub async fn create_session(
     };
 
     let session_id = uuid::Uuid::new_v4().to_string();
-    // 最小启动参数 — 让 Claude Code 自己初始化
+    let name = session_name.unwrap_or_else(|| config.name.clone());
     let mut all_args: Vec<String> = config.args.clone();
     if let Some(extras) = extra_args {
         all_args.extend(extras);
@@ -93,7 +94,7 @@ pub async fn create_session(
     // 用 Arc 保持 child 存活
     let child = std::sync::Arc::new(std::sync::Mutex::new(child));
 
-    // 存储 session (master 必须保持存活, 否则 PTY 关闭)
+    // 存储 session
     state.manager.register_session(
         &session_id,
         writer,
@@ -101,6 +102,7 @@ pub async fn create_session(
         master,
         &work_dir,
         &cli_type,
+        &name,
     ).await;
 
     // 重要: 在后台等待进程退出（保持 Arc 引用）
@@ -166,4 +168,24 @@ pub async fn resize_session(
 ) -> Result<(), String> {
     state.manager.resize(&session_id, cols, rows).await
         .map_err(|e| format!("调整终端尺寸失败: {}", e))
+}
+
+/// 重命名会话
+#[tauri::command]
+pub async fn rename_session(
+    state: tauri::State<'_, CliState>,
+    session_id: String,
+    new_name: String,
+) -> Result<(), String> {
+    state.manager.rename(&session_id, &new_name).await
+        .map_err(|e| format!("重命名失败: {}", e))
+}
+
+/// 列出目录下的 Claude Code 历史会话
+#[tauri::command]
+pub async fn list_directory_sessions(
+    state: tauri::State<'_, CliState>,
+    directory: String,
+) -> Result<Vec<crate::cli::session::DirectorySession>, String> {
+    Ok(state.manager.list_directory_sessions(&directory).await)
 }
