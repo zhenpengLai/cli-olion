@@ -325,8 +325,16 @@ impl CliManager {
 
         // 后台桥接: mpsc → broadcast + 写入缓冲区供 polling 读取
         let out_buf_writer = out_buf_clone.clone();
+        let sid = session_id.clone();
         tokio::spawn(async move {
+            tracing::info!("Bridge task started for session {}", sid);
+            let mut msg_count = 0u64;
             while let Some(text) = pty_rx.recv().await {
+                msg_count += 1;
+                if msg_count <= 3 {
+                    tracing::info!("Bridge recv msg#{} ({} bytes) for session {}: {:?}",
+                        msg_count, text.len(), sid, &text[..text.len().min(100)]);
+                }
                 let _ = bcast_tx.send(text.clone());
                 if let Ok(mut buf) = out_buf_writer.lock() {
                     buf.extend_from_slice(text.as_bytes());
@@ -336,6 +344,7 @@ impl CliManager {
                     }
                 }
             }
+            tracing::info!("Bridge task ended for session {}, total msgs: {}", sid, msg_count);
         });
 
         let info = SessionInfo {

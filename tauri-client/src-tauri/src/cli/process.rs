@@ -197,31 +197,35 @@ pub fn spawn_pty(
     let handle = tokio::task::spawn_blocking(move || {
         let mut reader = reader;
         let mut buf = vec![0u8; 4096];
+        let mut total_bytes = 0usize;
+
+        tracing::info!("PTY reader started for pid {}", pid);
 
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => {
-                    // EOF — 子进程已退出
+                    tracing::info!("PTY reader EOF after {} bytes for pid {}", total_bytes, pid);
                     break;
                 }
                 Ok(n) => {
+                    total_bytes += n;
                     let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                    tracing::info!("PTY read {} bytes (total: {}) for pid {}", n, total_bytes, pid);
                     if output_tx.send(text).is_err() {
-                        // 接收端已关闭
+                        tracing::warn!("PTY output channel closed for pid {}", pid);
                         break;
                     }
                 }
                 Err(e) => {
-                    tracing::warn!("PTY read error: {}", e);
-                    // 非致命读错误，继续尝试
-                    // 但 EOF 或致命错误会导致后续 read 也失败
+                    tracing::warn!("PTY read error for pid {}: {:?}", pid, e);
                     if e.kind() == std::io::ErrorKind::BrokenPipe {
+                        tracing::info!("PTY broken pipe for pid {}", pid);
                         break;
                     }
                 }
             }
         }
-        tracing::debug!("PTY reader task ended for pid {}", pid);
+        tracing::info!("PTY reader ended, total {} bytes for pid {}", total_bytes, pid);
     });
 
     Ok((
