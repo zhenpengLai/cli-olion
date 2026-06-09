@@ -2,7 +2,7 @@
 
 use crate::CliState;
 
-/// 读取会话输出 (polling 方式，前端每 100ms 调用)
+/// 读取会话输出 (polling 方式，前端每 80ms 调用)
 #[tauri::command]
 pub async fn read_output(
     state: tauri::State<'_, CliState>,
@@ -10,6 +10,18 @@ pub async fn read_output(
 ) -> Result<Vec<u8>, String> {
     state.manager.read_output(&session_id).await
         .map_err(|e| format!("读取输出失败: {}", e))
+}
+
+/// 调试: 获取会话缓冲区大小
+#[tauri::command]
+pub async fn debug_session(
+    state: tauri::State<'_, CliState>,
+    session_id: String,
+) -> Result<String, String> {
+    let buf_size = state.manager.debug_buffer_size(&session_id).await
+        .map_err(|e| format!("调试失败: {}", e))?;
+    let info = state.manager.get(&session_id).await;
+    Ok(format!("buf={}bytes status={:?}", buf_size, info.map(|i| i.status)))
 }
 
 /// 创建会话，返回 session_id

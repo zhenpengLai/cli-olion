@@ -420,6 +420,16 @@ impl CliManager {
         Ok(data)
     }
 
+    /// 调试: 查看缓冲区大小
+    pub async fn debug_buffer_size(&self, session_id: &str) -> Result<usize> {
+        let sessions = self.sessions.read().await;
+        let session = sessions
+            .get(session_id)
+            .with_context(|| format!("Session not found: {}", session_id))?;
+        let len = session.output_buffer.lock().unwrap().len();
+        Ok(len)
+    }
+
     /// 获取会话的 broadcast 发送端（用于添加新的订阅）
     pub async fn get_output_sender(&self, session_id: &str) -> Option<broadcast::Sender<String>> {
         self.sessions
