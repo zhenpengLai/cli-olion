@@ -2,8 +2,14 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import "./DeviceControl.css";
 
-interface SessionInfo { id:string; name:string; cli_type:string; status:string; working_dir:string; }
+interface SessionInfo { id:string; name:string; cli_type:string; status:string; working_dir:string; created_at:string; }
 interface DirSession { id:string; modified:string; summary:string; }
+
+function runtime(s: SessionInfo): string {
+  if (s.status==="exited"||s.status==="killed") return "已结束";
+  try { const ms = Date.now() - new Date(s.created_at).getTime();
+    const m = Math.floor(ms/60000); if (m<1) return "刚刚"; if (m<60) return `${m}分`;
+    const h = Math.floor(m/60); return `${h}h${m%60}m`; } catch { return ""; } }
 
 const CLI_ICONS: Record<string,string> = { claude:"🧠", codex:"💻", gemini:"💎", shell:"⬛" };
 
@@ -44,7 +50,7 @@ export default function DeviceControl() {
           const r = m.payload?.result || (m.result && m.result?.result) || m.result;
           if (r && Array.isArray(r)) {
             console.log("[DeviceControl] sessions:", r.length);
-            setSessions(r.map((s:any)=>({id:s.id,name:s.name||s.cli_type,cli_type:s.cli_type,status:s.status,working_dir:s.working_dir})));
+            setSessions(r.map((s:any)=>({id:s.id,name:s.name||s.cli_type,cli_type:s.cli_type,status:s.status,working_dir:s.working_dir,created_at:s.created_at||""})));
           }
         }
       } catch {}
@@ -97,9 +103,9 @@ export default function DeviceControl() {
             <span>{CLI_ICONS[s.cli_type]||"?"}</span>
             <div className="dc-sess-info">
               <span className="dc-sess-name">{s.name||s.cli_type}</span>
-              <span className="dc-sess-dir">{s.working_dir.split("\\").pop()}</span>
+              <span className="dc-sess-dir">{s.working_dir.split("\\").pop()} · {runtime(s)}</span>
             </div>
-            <span className="dc-sess-status">{s.status==="running"?"●":"○"}</span>
+            <span className="dc-sess-status">{s.status==="running"?"● 运行中":"○ 已结束"}</span>
           </div>
         ))}
       </div>
