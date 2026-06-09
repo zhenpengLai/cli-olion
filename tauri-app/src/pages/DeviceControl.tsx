@@ -42,10 +42,10 @@ export default function DeviceControl() {
     ws.onmessage = (e) => {
       try {
         const m = JSON.parse(e.data);
-        console.log("[DeviceControl] recv:", m.type, m.payload?.result);
+        console.log("[DeviceControl] recv:", m.type, JSON.stringify(m).slice(0,200));
         if (m.type==="response") {
-          const r = m.payload?.result || m.result;
-          if (Array.isArray(r)) {
+          const r = m.payload?.result || (m.result && m.result?.result) || m.result;
+          if (r && Array.isArray(r)) {
             console.log("[DeviceControl] sessions:", r.length);
             setSessions(r.map((s:any)=>({id:s.id,name:s.name||s.cli_type,cli_type:s.cli_type,status:s.status,working_dir:s.working_dir})));
           }
