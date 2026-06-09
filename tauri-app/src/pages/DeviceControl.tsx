@@ -42,8 +42,14 @@ export default function DeviceControl() {
     ws.onmessage = (e) => {
       try {
         const m = JSON.parse(e.data);
-        if (m.type==="response" && m.payload?.result && Array.isArray(m.payload.result))
-          setSessions(m.payload.result.map((s:any)=>({id:s.id,name:s.name||s.cli_type,cli_type:s.cli_type,status:s.status,working_dir:s.working_dir})));
+        console.log("[DeviceControl] recv:", m.type, m.payload?.result);
+        if (m.type==="response") {
+          const r = m.payload?.result || m.result;
+          if (Array.isArray(r)) {
+            console.log("[DeviceControl] sessions:", r.length);
+            setSessions(r.map((s:any)=>({id:s.id,name:s.name||s.cli_type,cli_type:s.cli_type,status:s.status,working_dir:s.working_dir})));
+          }
+        }
       } catch {}
     };
     return () => {
