@@ -196,17 +196,11 @@ impl CliManager {
             process,
             _reader_handle: reader_handle,
             info: info.clone(),
-            output_tx: output_tx.clone(),
+            output_tx,
         };
 
         self.sessions.write().await.insert(session_id.clone(), session);
-
-        tracing::info!(
-            "Session {} created: {} (pid={}, dir={})",
-            session_id, config.name, /* pid will be logged separately */ "",
-            info.working_dir
-        );
-
+        tracing::info!("Session {} created: {}", session_id, config.name);
         Ok(session_id)
     }
 
@@ -265,7 +259,7 @@ impl CliManager {
         cols: u16,
         rows: u16,
         extra_args: Vec<String>,
-    ) -> Result<String> {
+    ) -> Result<(String, mpsc::UnboundedReceiver<String>)> {
         let config = self
             .get_cli_config(cli_type)
             .await
@@ -277,7 +271,7 @@ impl CliManager {
             None => self.default_working_dir.lock().unwrap().clone(),
         };
 
-        let (output_tx, _output_rx) = mpsc::unbounded_channel();
+        let (output_tx, output_rx) = mpsc::unbounded_channel();
 
         // 合并默认参数 + 额外参数
         let mut all_args: Vec<String> = config.args.clone();
@@ -307,12 +301,14 @@ impl CliManager {
             process,
             _reader_handle: reader_handle,
             info: info.clone(),
-            output_tx: output_tx.clone(),
+            output_tx,
         };
 
         self.sessions.write().await.insert(session_id.clone(), session);
-        tracing::info!("Session {} created: {} (dir={})", session_id, config.name, info.working_dir);
-        Ok(session_id)
+        tracing::info!("Session {} created: {} (dir={} cols={} rows={})",
+            session_id, config.name, info.working_dir, cols, rows);
+
+        Ok((session_id, output_rx))
     }
 
     /// 获取单个会话信息
