@@ -28,9 +28,11 @@ pub async fn create_session(
     };
 
     let session_id = uuid::Uuid::new_v4().to_string();
-    let mut all_args: Vec<String> = config.args.clone();
+    // 先用最小参数，让 Claude Code 正常启动
+    let mut all_args: Vec<String> = vec![];
     all_args.push("--session-id".into());
     all_args.push(session_id.clone());
+    all_args.extend(config.args.clone());
     if let Some(extras) = extra_args {
         all_args.extend(extras);
     }
@@ -68,6 +70,14 @@ pub async fn create_session(
     for a in &spawn_args { cmd.arg(a); }
     cmd.cwd(&work_dir);
     cmd.env("TERM", "xterm-256color");
+    cmd.env("COLORTERM", "truecolor");
+    // 继承父进程环境 (Klaudio Panels 方式: 传递完整 shell 环境)
+    for (k, v) in std::env::vars() {
+        // 跳过可能干扰的变量
+        if !k.starts_with("CLAUDECODE_") && !k.starts_with("CLAUDE_CODE_") {
+            cmd.env(&k, &v);
+        }
+    }
 
     let child = pair.slave.spawn_command(cmd)
         .map_err(|e| format!("spawn: {}", e))?;
