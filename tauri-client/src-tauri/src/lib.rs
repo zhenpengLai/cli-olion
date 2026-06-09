@@ -64,6 +64,7 @@ pub fn run() {
             commands::ui::pick_directory,
             commands::ui::add_dir_history,
             commands::ui::get_dir_history,
+            commands::ui::remove_dir_history,
             commands::ui::get_permission_modes,
         ])
         .run(tauri::generate_context!())

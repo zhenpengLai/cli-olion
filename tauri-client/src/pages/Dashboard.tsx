@@ -26,6 +26,9 @@ export default function Dashboard() {
   const [error, setError] = useState("");
   const [showCreate, setShowCreate] = useState(false);
   const [showLogin, setShowLogin] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+  const [historyModalDir, setHistoryModalDir] = useState("");
+  const [historyModalSessions, setHistoryModalSessions] = useState<DirSession[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selectedCli, setSelectedCli] = useState("claude");
   const [selectedPerm, setSelectedPerm] = useState("default");
@@ -75,6 +78,16 @@ export default function Dashboard() {
   const toggleDir = async (dir:string) => {
     if (expandedDirs[dir]) { const next={...expandedDirs}; delete next[dir]; setExpandedDirs(next); return; }
     try { const ds=await invoke<DirSession[]>("list_directory_sessions",{directory:dir}); setExpandedDirs({...expandedDirs,[dir]:ds}); } catch {}
+  };
+  const openHistoryModal = async (dir:string) => {
+    setHistoryModalDir(dir);
+    try { setHistoryModalSessions(await invoke<DirSession[]>("list_directory_sessions",{directory:dir})); } catch { setHistoryModalSessions([]); }
+    setShowHistoryModal(true);
+  };
+  const handleRemoveDir = async (dir:string) => {
+    await invoke("remove_dir_history",{dir});
+    setDirHistory(prev=>prev.filter(d=>d!==dir));
+    const next={...expandedDirs}; delete next[dir]; setExpandedDirs(next);
   };
   const resumeSession = async (dir:string, ds:DirSession) => {
     const sid = await invoke<string>("create_session",{cliType:"claude",workingDir:dir,cols:80,rows:24,extraArgs:["--resume",ds.id],sessionName:`Resume ${ds.id.slice(0,8)}`});
@@ -139,10 +152,13 @@ export default function Dashboard() {
           <div className="sec-title">📁 文件夹</div>
           {dirHistory.map(dir=>(
             <div key={dir}>
-              <div className="dir-item" onClick={()=>toggleDir(dir)}>
-                <span className={`dir-arrow ${expandedDirs[dir]?"open":""}`}>▸</span>
-                <span className="dir-name">{dir.split("\\").pop()||dir}</span>
-                <span className="dir-path">{dir}</span>
+              <div className="dir-item">
+                <span className="dir-click" onClick={()=>toggleDir(dir)}>
+                  <span className={`dir-arrow ${expandedDirs[dir]?"open":""}`}>▸</span>
+                  <span className="dir-name">{dir.split("\\").pop()||dir}</span>
+                </span>
+                <button className="dir-hist-btn" onClick={e=>{e.stopPropagation();openHistoryModal(dir);}} title="历史记录">🕐</button>
+                <button className="dir-rm-btn" onClick={e=>{e.stopPropagation();handleRemoveDir(dir);}} title="移除">✕</button>
               </div>
               {expandedDirs[dir] && (
                 <div className="dir-sessions">
@@ -207,6 +223,28 @@ export default function Dashboard() {
       )}
 
       {/* ====== 登录弹窗 ====== */}
+      {/* ====== 历史会话弹窗 ====== */}
+      {showHistoryModal && (
+        <div className="md-overlay" onClick={()=>setShowHistoryModal(false)}>
+          <div className="md md-wide" onClick={e=>e.stopPropagation()}>
+            <div className="md-head"><h3>📂 {historyModalDir.split("\\").pop()} — 历史会话</h3><button className="md-close" onClick={()=>setShowHistoryModal(false)}>✕</button></div>
+            <div className="md-body">
+              {historyModalSessions.length===0 && <div className="dir-empty">无历史记录</div>}
+              {historyModalSessions.map(ds=>(
+                <div key={ds.id} className="hist-modal-item" onClick={async()=>{
+                  await resumeSession(historyModalDir,ds);
+                  setShowHistoryModal(false);
+                }}>
+                  <span className="hist-m-time">{ds.modified}</span>
+                  <span className="hist-m-sum">{ds.summary||ds.id}</span>
+                  <span className="hist-m-id">{ds.id.slice(0,8)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {showLogin && (
         <div className="md-overlay" onClick={()=>setShowLogin(false)}>
           <div className="md md-sm" onClick={e=>e.stopPropagation()}>

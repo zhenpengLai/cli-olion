@@ -54,6 +54,20 @@ pub async fn get_dir_history(app: AppHandle) -> Result<Vec<String>, String> {
     Ok(history)
 }
 
+/// 从历史中移除目录
+#[tauri::command]
+pub async fn remove_dir_history(app: AppHandle, dir: String) -> Result<(), String> {
+    let store = app.store("settings.json").map_err(|e| e.to_string())?;
+    let mut history: Vec<String> = store
+        .get("dir_history")
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+    history.retain(|d| d != &dir);
+    store.set("dir_history", serde_json::to_value(&history).unwrap_or_default());
+    store.save().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// CLI 权限模式选项
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CliPermissionMode {

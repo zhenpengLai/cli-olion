@@ -71,6 +71,12 @@
 .btn-cancel { padding:10px 20px; background:transparent; color:var(--text-secondary); border:1px solid var(--border); border-radius:8px; font-size:14px; cursor:pointer; }
 .btn-confirm { padding:10px 24px; background:var(--accent); color:#000; border:none; border-radius:8px; font-size:14px; font-weight:600; cursor:pointer; }
 .btn-confirm:disabled { opacity:.5; cursor:not-allowed; }
+.md-wide { width:600px; }
+.hist-modal-item { display:flex; align-items:center; gap:12px; padding:10px 12px; background:var(--bg-primary); border:1px solid var(--border); border-radius:8px; cursor:pointer; margin-bottom:6px; }
+.hist-modal-item:hover { border-color:var(--accent); }
+.hist-m-time { font-size:11px; color:var(--text-secondary); white-space:nowrap; min-width:100px; }
+.hist-m-sum { flex:1; font-size:13px; color:var(--accent); overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.hist-m-id { font-size:10px; color:var(--text-secondary); font-family:monospace; }
 .rename-inp { padding:2px 6px; background:var(--bg-primary); border:1px solid var(--accent); border-radius:4px; color:var(--text-primary); font-size:13px; width:100%; }
 .dir-sess-list { max-height:150px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; }
 .dir-sess-item { display:flex; justify-content:space-between; padding:8px 10px; background:rgba(255,255,255,.03); border:1px solid var(--border); border-radius:6px; color:var(--text-secondary); font-size:12px; cursor:pointer; }
@@ -83,12 +89,16 @@
 /* Directory panel */
 .dir-list { flex:1; overflow-y:auto; border-top:1px solid rgba(255,255,255,.05); padding:8px 0; }
 .sec-title { padding:8px 16px 4px; font-size:11px; color:var(--text-secondary); text-transform:uppercase; letter-spacing:1px; }
-.dir-item { display:flex; align-items:center; gap:6px; padding:6px 16px; cursor:pointer; }
+.dir-item { display:flex; align-items:center; gap:4px; padding:6px 12px; }
 .dir-item:hover { background:rgba(255,255,255,.04); }
-.dir-arrow { font-size:10px; color:var(--text-secondary); transition:transform .15s; width:12px; }
+.dir-click { display:flex; align-items:center; gap:6px; flex:1; cursor:pointer; padding:2px 4px; border-radius:4px; }
+.dir-arrow { font-size:10px; color:var(--text-secondary); transition:transform .15s; width:12px; flex-shrink:0; }
 .dir-arrow.open { transform:rotate(90deg); }
-.dir-name { font-size:13px; font-weight:500; }
-.dir-path { font-size:10px; color:var(--text-secondary); margin-left:auto; overflow:hidden;text-overflow:ellipsis;white-space:nowrap; max-width:100px; }
+.dir-name { font-size:13px; font-weight:500; overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.dir-hist-btn,.dir-rm-btn { width:22px; height:22px; background:transparent; border:none; cursor:pointer; border-radius:4px; display:flex;align-items:center;justify-content:center; font-size:11px; opacity:0; flex-shrink:0; }
+.dir-item:hover .dir-hist-btn,.dir-item:hover .dir-rm-btn { opacity:1; }
+.dir-hist-btn:hover { background:rgba(0,212,170,.15); }
+.dir-rm-btn:hover { background:rgba(255,71,87,.15); color:var(--danger); }
 .dir-sessions { padding-left:22px; padding-right:12px; }
 .dir-empty { padding:4px 0; font-size:11px; color:var(--text-secondary); }
 .dir-sess { padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px; display:flex; gap:8px; margin-bottom:2px; }
