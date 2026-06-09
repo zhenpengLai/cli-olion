@@ -16,7 +16,6 @@ export default function RemoteTerminal() {
   const [activeSid] = useState(querySid);
   const [inputText, setInputText] = useState("");
   const [connected, setConnected] = useState(false);
-  const pendingHistory = useRef<string | null>(null);
 
   const serverUrl = localStorage.getItem("serverUrl")||"";
   const token = localStorage.getItem("token")||"";
@@ -30,17 +29,7 @@ export default function RemoteTerminal() {
     ws.onopen = () => {
       setConnected(true);
       send({type:"subscribe",device_id:deviceId});
-      // Load scrollback history
       if (activeSid) send({type:"command",target_device:deviceId,request_id:`rh${Date.now()}`,id:Date.now(),method:"session/output",params:{session_id:activeSid}});
-    };
-    ws.onmessage = (e) => {
-      try {
-        const m = JSON.parse(e.data);
-        if (m.type==="response" && m.payload?.result && typeof m.payload.result==="string") {
-          try { atob(m.payload.result); } catch { return; }
-          pendingHistory.current = m.payload.result;
-        }
-      } catch {}
     };
     ws.onclose = () => setConnected(false);
     wsRef.current = ws;
@@ -61,23 +50,29 @@ export default function RemoteTerminal() {
     const fit = new FitAddon(); term.loadAddon(fit);
     term.open(el); fit.fit();
 
-    // Load scrollback history
-    if (pendingHistory.current) {
-      try { term.write(new Uint8Array([...atob(pendingHistory.current)].map(c=>c.charCodeAt(0)))); } catch {}
-    }
-
     term.onData(d=>{ send({type:"command",target_device:deviceId||"",request_id:`r${Date.now()}`,id:Date.now(),method:"session/input",params:{session_id:activeSid,data:d}}); });
 
     const obs = new ResizeObserver(()=>fit.fit());
     obs.observe(el);
 
-    // Attach stdout to WS
+    // Attach stdout + history to WS
     const ws = wsRef.current;
     if (ws) {
       const prev = ws.onmessage;
       ws.onmessage = (e) => {
         prev?.call(ws, e);
-        try { const m=JSON.parse(e.data); if(m.type==="event"&&m.session_id===activeSid) term.write(m.data||""); } catch {}
+        try {
+          const m=JSON.parse(e.data);
+          if (m.type==="event" && m.session_id===activeSid) {
+            term.write(m.data||"");
+          } else if (m.type==="response" && m.payload?.result && typeof m.payload.result==="string" && m.payload.result.length>0) {
+            // session/output history: decode base64 and write all at once
+            const binary = atob(m.payload.result);
+            const bytes = new Uint8Array(binary.length);
+            for (let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+            term.write(bytes);
+          }
+        } catch {}
       };
     }
 
