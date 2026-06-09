@@ -16,6 +16,7 @@ export default function RemoteTerminal() {
   const [activeSid] = useState(querySid);
   const [inputText, setInputText] = useState("");
   const [connected, setConnected] = useState(false);
+  const pendingHistory = useRef<string | null>(null);
 
   const serverUrl = localStorage.getItem("serverUrl")||"";
   const token = localStorage.getItem("token")||"";
@@ -26,7 +27,21 @@ export default function RemoteTerminal() {
   useEffect(() => {
     if (!deviceId||!serverUrl||!token) return;
     const ws = new WebSocket(serverUrl.replace("https://","wss://").replace("http://","ws://")+`/ws/app?token=${token}`);
-    ws.onopen = () => { setConnected(true); send({type:"subscribe",device_id:deviceId}); };
+    ws.onopen = () => {
+      setConnected(true);
+      send({type:"subscribe",device_id:deviceId});
+      // Load scrollback history
+      if (activeSid) send({type:"command",target_device:deviceId,request_id:`rh${Date.now()}`,id:Date.now(),method:"session/output",params:{session_id:activeSid}});
+    };
+    ws.onmessage = (e) => {
+      try {
+        const m = JSON.parse(e.data);
+        if (m.type==="response" && m.payload?.result && typeof m.payload.result==="string") {
+          try { atob(m.payload.result); } catch { return; }
+          pendingHistory.current = m.payload.result;
+        }
+      } catch {}
+    };
     ws.onclose = () => setConnected(false);
     wsRef.current = ws;
     return () => { ws.close(); };
@@ -45,6 +60,11 @@ export default function RemoteTerminal() {
     });
     const fit = new FitAddon(); term.loadAddon(fit);
     term.open(el); fit.fit();
+
+    // Load scrollback history
+    if (pendingHistory.current) {
+      try { term.write(new Uint8Array([...atob(pendingHistory.current)].map(c=>c.charCodeAt(0)))); } catch {}
+    }
 
     term.onData(d=>{ send({type:"command",target_device:deviceId||"",request_id:`r${Date.now()}`,id:Date.now(),method:"session/input",params:{session_id:activeSid,data:d}}); });
 

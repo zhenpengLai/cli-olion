@@ -26,6 +26,7 @@ pub async fn handle_command(
         "session/input" => handle_session_input(cli_manager, request).await,
         "session/list" => handle_session_list(cli_manager, request).await,
         "session/resize" => handle_session_resize(cli_manager, request).await,
+        "session/output" => handle_session_output(cli_manager, request).await,
         _ => JsonRpcResponse::failure(
             request.id,
             JsonRpcError::method_not_found(&request.method),
@@ -209,6 +210,27 @@ async fn handle_session_resize(
             JsonRpcError::internal_error(&format!("Failed to resize: {}", e)),
         ),
     }
+}
+
+/// 处理 session/output — 返回会话的缓冲输出(scrollback)
+async fn handle_session_output(cli_manager: &CliManager, request: &JsonRpcRequest) -> JsonRpcResponse {
+    let params = match &request.params {
+        Some(p) => p,
+        None => return JsonRpcResponse::failure(request.id, JsonRpcError::invalid_params("Missing params")),
+    };
+    let session_id = match params["session_id"].as_str() {
+        Some(s) => s,
+        None => return JsonRpcResponse::failure(request.id, JsonRpcError::invalid_params("Missing session_id")),
+    };
+    match cli_manager.read_output(session_id).await {
+        Ok(data) => JsonRpcResponse::success(request.id, json!(base64_encode(&data))),
+        Err(_) => JsonRpcResponse::failure(request.id, JsonRpcError::session_not_found(session_id)),
+    }
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(data)
 }
 
 #[cfg(test)]
