@@ -28,11 +28,8 @@ pub async fn create_session(
     };
 
     let session_id = uuid::Uuid::new_v4().to_string();
-    // 先用最小参数，让 Claude Code 正常启动
-    let mut all_args: Vec<String> = vec![];
-    all_args.push("--session-id".into());
-    all_args.push(session_id.clone());
-    all_args.extend(config.args.clone());
+    // 最小启动参数 — 让 Claude Code 自己初始化
+    let mut all_args: Vec<String> = config.args.clone();
     if let Some(extras) = extra_args {
         all_args.extend(extras);
     }
@@ -83,7 +80,6 @@ pub async fn create_session(
         .map_err(|e| format!("spawn: {}", e))?;
     drop(pair.slave);
 
-    // reader: 阻塞线程读取 PTY 输出
     let reader = pair.master.try_clone_reader()
         .map_err(|e| format!("reader: {}", e))?;
     let writer = pair.master.take_writer()
@@ -92,11 +88,8 @@ pub async fn create_session(
     let emit_id = session_id.clone();
     let app_read = app.clone();
 
-    // 读取线程: 延迟启动等待前端监听器就绪, base64 encode → emit event
+    // 读取线程: base64 encode → emit event
     std::thread::spawn(move || {
-        // 等待前端导航完成并注册事件监听器
-        std::thread::sleep(std::time::Duration::from_secs(1));
-
         let engine = base64::engine::general_purpose::STANDARD;
         let mut reader = reader;
         let mut buf = [0u8; 4096];
