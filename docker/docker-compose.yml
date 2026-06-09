@@ -1,0 +1,69 @@
+version: "3.8"
+
+services:
+  # ============ PostgreSQL ============
+  postgres:
+    image: postgres:15-alpine
+    container_name: cli-remote-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cli_remote
+      POSTGRES_USER: admin
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-secure_password_change_me}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U admin -d cli_remote"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============ Redis ============
+  redis:
+    image: redis:7-alpine
+    container_name: cli-remote-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD:-}
+    volumes:
+      - redisdata:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ============ Server ============
+  server:
+    build:
+      context: ../server
+      dockerfile: ../docker/server/Dockerfile
+    container_name: cli-remote-server
+    restart: unless-stopped
+    ports:
+      - "${BIND_PORT:-3000}:3000"
+    environment:
+      BIND_ADDR: "0.0.0.0:3000"
+      DATABASE_URL: "postgres://admin:${DB_PASSWORD:-secure_password_change_me}@postgres:5432/cli_remote"
+      REDIS_URL: "redis://:${REDIS_PASSWORD:-}@redis:6379"
+      JWT_SECRET: "${JWT_SECRET:-change-me-to-a-random-secret}"
+      RUST_LOG: "server=info,tower_http=info"
+      TLS_CERT_PATH: "${TLS_CERT_PATH:-}"
+      TLS_KEY_PATH: "${TLS_KEY_PATH:-}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  pgdata:
+  redisdata:
