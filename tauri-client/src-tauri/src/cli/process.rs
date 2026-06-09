@@ -99,18 +99,68 @@ pub fn spawn_pty(
         })
         .context("Failed to open PTY")?;
 
-    let mut cmd = CommandBuilder::new(command);
-    cmd.args(args);
-    cmd.cwd(working_dir);
+    // Windows: 如果命令是 .cmd/.bat 脚本，需要通过 cmd.exe /c 执行
+    #[cfg(target_os = "windows")]
+    let (actual_command, actual_args): (String, Vec<String>) = {
+        let ext = std::path::Path::new(command)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_lowercase();
 
-    // 设置环境变量确保程序识别为 TTY
+        if ext == "cmd" || ext == "bat" {
+            let mut cmd_args = vec!["/c".to_string(), command.to_string()];
+            cmd_args.extend(args.iter().map(|s| s.to_string()));
+            ("cmd.exe".to_string(), cmd_args)
+        } else {
+            // Also try to resolve via `which` — npm global tools often install as .cmd
+            match which::which(command) {
+                Ok(resolved_path) => {
+                    let resolved_ext = resolved_path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .unwrap_or("")
+                        .to_lowercase();
+                    if resolved_ext == "cmd" || resolved_ext == "bat" {
+                        let mut cmd_args = vec!["/c".to_string(), command.to_string()];
+                        cmd_args.extend(args.iter().map(|s| s.to_string()));
+                        ("cmd.exe".to_string(), cmd_args)
+                    } else {
+                        (command.to_string(), args.iter().map(|s| s.to_string()).collect())
+                    }
+                }
+                Err(_) => {
+                    // 找不到，尝试直接执行（可能失败）
+                    (command.to_string(), args.iter().map(|s| s.to_string()).collect())
+                }
+            }
+        }
+    };
+
+    #[cfg(not(target_os = "windows"))]
+    let (actual_command, actual_args): (String, Vec<String>) = {
+        (command.to_string(), args.iter().map(|s| s.to_string()).collect())
+    };
+
+    let args_refs: Vec<&str> = actual_args.iter().map(|s| s.as_str()).collect();
+
+    let mut cmd = CommandBuilder::new(&actual_command);
+    cmd.args(&args_refs);
+    cmd.cwd(working_dir);
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
 
     let child = pair
         .slave
         .spawn_command(cmd)
-        .context("Failed to spawn command in PTY")?;
+        .with_context(|| {
+            format!(
+                "无法启动进程: {} {}\n工作目录: {}\n提示: 请确认该命令已安装并添加到 PATH 环境变量中",
+                actual_command,
+                args_refs.join(" "),
+                working_dir.display()
+            )
+        })?;
 
     let pid = child.process_id().unwrap_or(0);
 
