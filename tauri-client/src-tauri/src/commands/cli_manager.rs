@@ -42,9 +42,14 @@ pub async fn create_session(
 
     #[cfg(target_os = "windows")]
     let (binary, spawn_args): (String, Vec<String>) = {
-        // 使用 cmd.exe /k 保持 shell 不退出，捕获所有输出和错误
-        let cmd_line = format!("{} {}", config.executable, all_args.join(" "));
-        ("cmd.exe".into(), vec!["/k".to_string(), cmd_line])
+        // 诊断: 先测试基础 PTY 是否工作
+        if cli_type == "shell" {
+            ("cmd.exe".into(), vec![])
+        } else {
+            // Claude Code: 通过 cmd.exe /k 启动
+            let cmd_line = format!("{} {}", config.executable, all_args.join(" "));
+            ("cmd.exe".into(), vec!["/k".to_string(), cmd_line])
+        }
     };
     #[cfg(not(target_os = "windows"))]
     let (binary, spawn_args): (String, Vec<String>) = (config.executable.clone(), all_args);
