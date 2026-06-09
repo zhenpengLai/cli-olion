@@ -4934,6 +4934,7 @@ dependencies = [
  "serde",
  "serde_json",
  "shared",
+ "shell-words",
  "tauri",
  "tauri-build",
  "tauri-plugin-store",

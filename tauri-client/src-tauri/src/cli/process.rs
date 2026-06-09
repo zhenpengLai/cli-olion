@@ -99,35 +99,52 @@ pub fn spawn_pty(
         })
         .context("Failed to open PTY")?;
 
-    // Windows: 处理 .cmd/.bat 脚本
+    // Windows: 处理 .cmd/.bat 脚本 — 读取文件提取真正的可执行命令
     #[cfg(target_os = "windows")]
     let (actual_command, actual_args): (String, Vec<String>) = {
         match which::which(command) {
             Ok(resolved_path) => {
-                let resolved_ext = resolved_path
+                let ext = resolved_path
                     .extension()
                     .and_then(|e| e.to_str())
                     .unwrap_or("")
                     .to_lowercase();
-                if resolved_ext == "cmd" || resolved_ext == "bat" {
-                    // 对于 .cmd/.bat: 使用 cmd.exe /k 保持交互, /c 会在子进程启动后立即退出
-                    // 关键: 使用 call 命令确保等待子进程
-                    let mut cmd_args = vec![
-                        "/c".to_string(),
-                        "call".to_string(),
-                        resolved_path.to_string_lossy().to_string(),
-                    ];
-                    cmd_args.extend(args.iter().map(|s| s.to_string()));
-                    ("cmd.exe".to_string(), cmd_args)
+                if ext == "cmd" || ext == "bat" {
+                    // 读取 .cmd 文件内容，提取实际命令 (通常是 node.exe ...)
+                    match std::fs::read_to_string(&resolved_path) {
+                        Ok(content) => {
+                            // 检查是否是 npm 生成的 wrapper (特征: 包含 node.exe 路径)
+                            if let Some(node_cmd) = extract_node_command(&content) {
+                                tracing::info!("Parsed .cmd to: {}", node_cmd);
+                                let parts: Vec<String> = shell_words::split(&node_cmd)
+                                    .unwrap_or_else(|_| vec![node_cmd]);
+                                let (exe, cmd_args) = parts.split_first()
+                                    .map(|(f, r)| (f.clone(), r.to_vec()))
+                                    .unwrap_or_else(|| (command.to_string(), vec![]));
+                                let mut all_args = cmd_args;
+                                all_args.extend(args.iter().map(|s| s.to_string()));
+                                (exe, all_args)
+                            } else {
+                                // 回退: 用 cmd.exe 执行
+                                let mut cmd_args = vec!["/c".to_string(), "call".to_string()];
+                                cmd_args.push(resolved_path.to_string_lossy().to_string());
+                                cmd_args.extend(args.iter().map(|s| s.to_string()));
+                                ("cmd.exe".to_string(), cmd_args)
+                            }
+                        }
+                        Err(_) => {
+                            // 无法读取，回退到 cmd.exe
+                            let mut cmd_args = vec!["/c".to_string(), "call".to_string()];
+                            cmd_args.push(resolved_path.to_string_lossy().to_string());
+                            cmd_args.extend(args.iter().map(|s| s.to_string()));
+                            ("cmd.exe".to_string(), cmd_args)
+                        }
+                    }
                 } else {
-                    // 直接可执行文件 (.exe)
                     (resolved_path.to_string_lossy().to_string(), args.iter().map(|s| s.to_string()).collect())
                 }
             }
-            Err(_) => {
-                // 找不到: 尝试直接执行 (可能是一个 PATH 中的 .exe)
-                (command.to_string(), args.iter().map(|s| s.to_string()).collect())
-            }
+            Err(_) => (command.to_string(), args.iter().map(|s| s.to_string()).collect())
         }
     };
 
@@ -237,9 +254,58 @@ pub fn spawn_pty(
     ))
 }
 
+/// 从 npm 生成的 .cmd wrapper 中提取实际的 node 命令
+/// 例如输入: @echo off\nnode "C:\\...\\cli.js" %*\n
+/// 输出: node "C:\\...\\cli.js"
+#[cfg(target_os = "windows")]
+fn extract_node_command(script: &str) -> Option<String> {
+    for line in script.lines() {
+        let trimmed = line.trim();
+        // 跳过注释和空行
+        if trimmed.is_empty() || trimmed.starts_with('@') && trimmed.len() < 5 {
+            continue;
+        }
+        let content = if trimmed.starts_with('@') {
+            &trimmed[1..]
+        } else {
+            trimmed
+        };
+        // 找到包含 node.exe 或 node 的行
+        let lower = content.to_lowercase();
+        if lower.contains("node.exe") || lower.starts_with("node ") || lower.contains("\"node") {
+            // 移除末尾的 %* (batch 参数传递)
+            let cleaned = content
+                .trim_end_matches(" %*")
+                .trim_end_matches("%*")
+                .trim();
+            if !cleaned.is_empty() {
+                return Some(cleaned.to_string());
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_extract_node_command_npm_wrapper() {
+        let script = "@echo off\r\nnode \"C:\\Users\\user\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" %*\r\n";
+        let result = extract_node_command(script);
+        assert!(result.is_some());
+        let cmd = result.unwrap();
+        assert!(cmd.contains("node"));
+        assert!(cmd.contains("cli.js"));
+        assert!(!cmd.contains("%*")); // 应移除 %*
+    }
+
+    #[test]
+    fn test_extract_node_command_empty() {
+        assert!(extract_node_command("").is_none());
+        assert!(extract_node_command("@echo off\npause\n").is_none());
+    }
 
     #[cfg(target_os = "windows")]
     const TEST_SHELL: &str = "cmd.exe";
