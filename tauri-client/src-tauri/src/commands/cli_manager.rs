@@ -73,7 +73,11 @@ pub async fn create_session(
     let emit_id = session_id.clone();
     let app_read = app.clone();
 
-    // 读取线程: base64 encode → emit event
+    // 创建输出缓冲区 (用于 session/output 历史回放)
+    let out_buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+    let out_buf_thread = out_buf.clone();
+
+    // 读取线程: base64 encode → emit event + 写入 buffer
     std::thread::spawn(move || {
         let engine = base64::engine::general_purpose::STANDARD;
         let mut reader = reader;
@@ -84,6 +88,11 @@ pub async fn create_session(
                 Ok(n) => {
                     let b64 = engine.encode(&buf[..n]);
                     let _ = app_read.emit(&format!("pty:data:{}", emit_id), &b64);
+                    // 同时也写入缓冲区供历史查询
+                    if let Ok(mut b) = out_buf_thread.lock() {
+                        b.extend_from_slice(&buf[..n]);
+                        if b.len() > 1_000_000 { *b = b[b.len()-500000..].to_vec(); }
+                    }
                 }
                 Err(_) => break,
             }
@@ -94,7 +103,7 @@ pub async fn create_session(
     // 用 Arc 保持 child 存活
     let child = std::sync::Arc::new(std::sync::Mutex::new(child));
 
-    // 存储 session
+    // 存储 session (传入共享的 output buffer)
     state.manager.register_session(
         &session_id,
         writer,
@@ -103,6 +112,7 @@ pub async fn create_session(
         &work_dir,
         &cli_type,
         &name,
+        out_buf,
     ).await;
 
     // 重要: 在后台等待进程退出（保持 Arc 引用）

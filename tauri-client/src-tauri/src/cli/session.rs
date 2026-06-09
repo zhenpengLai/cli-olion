@@ -450,6 +450,7 @@ impl CliManager {
         work_dir: &std::path::Path,
         cli_type: &str,
         name: &str,
+        out_buf: Arc<Mutex<Vec<u8>>>,
     ) {
         let writer = Arc::new(Mutex::new(writer));
         let info = SessionInfo {
@@ -468,7 +469,7 @@ impl CliManager {
             _reader_handle: tokio::spawn(async {}),
             info,
             output_tx,
-            output_buffer: Arc::new(Mutex::new(Vec::new())),
+            output_buffer: out_buf,
             _master: Some(master),
         };
         self.sessions.write().await.insert(session_id.to_string(), session);
