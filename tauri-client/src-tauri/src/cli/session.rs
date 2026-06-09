@@ -387,18 +387,20 @@ impl CliManager {
         Ok(())
     }
 
-    /// 终止会话
+    /// 终止会话 — 彻底清理所有资源
     pub async fn kill(&self, session_id: &str) -> Result<()> {
         let mut sessions = self.sessions.write().await;
         let mut session = sessions
             .remove(session_id)
             .with_context(|| format!("Session not found: {}", session_id))?;
 
-        let mut child = session.process.child.lock().unwrap();
-        child.kill()
-            .with_context(|| format!("Failed to kill session {}", session_id))?;
-        session.info.status = SessionStatus::Killed;
-        tracing::info!("Session {} killed", session_id);
+        // 1. 关闭 PTY master (触发 reader 线程 EOF, 退出阻塞)
+        session._master.take();
+        // 2. 杀死子进程
+        if let Ok(mut child) = session.process.child.lock() {
+            let _ = child.kill();
+        }
+        tracing::info!("Session {} killed and cleaned up", session_id);
         Ok(())
     }
 
