@@ -10,6 +10,7 @@ mod websocket;
 use anyhow::Result;
 use axum::{middleware, routing::{get, post}, Router};
 use std::sync::Arc;
+use tower_http::cors::{Any, CorsLayer};
 
 pub struct AppState {
     pub config: config::ServerConfig,
@@ -43,6 +44,12 @@ async fn run() -> Result<()> {
         pending_requests: tokio::sync::RwLock::new(std::collections::HashMap::new()),
     });
 
+    // CORS: 允许 H5 移动端跨域请求
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods(Any)
+        .allow_headers(Any);
+
     let app = Router::new()
         .route("/health", get(health_check))
         .route("/api/auth/register", post(api::auth::register).route_layer(middleware::from_fn(api::security::input_size_limit)))
@@ -55,6 +62,7 @@ async fn run() -> Result<()> {
             .route_layer(middleware::from_fn_with_state(state.clone(), api::middleware::jwt_auth)))
         .route("/ws/device", get(websocket::device_handler::device_ws_handler))
         .route("/ws/app", get(websocket::app_handler::app_ws_handler))
+        .layer(cors)
         .layer(middleware::from_fn(api::security::request_logger))
         .with_state(state);
 
