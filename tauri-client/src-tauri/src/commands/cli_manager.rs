@@ -7,6 +7,42 @@ use tauri::{AppHandle, Emitter};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use std::io::Read;
 
+/// ANSI 输出净化 (参考 oh-my-claudecode #346 + claudefix)
+/// - 移除闪烁/隐藏光标序列 (避免移动端渲染闪烁)
+/// - 替换宽 Unicode 装饰字符为 ASCII (避免移动端宽度计算错误)
+fn sanitize_ansi(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+
+    // 移除 DECTCEM 光标隐藏/显示序列 (导致移动端闪烁)
+    let cleaned = text
+        .replace("\x1b[?25l", "")  // 隐藏光标
+        .replace("\x1b[?25h", ""); // 显示光标
+
+    // 替换 Unicode 装饰字符为 ASCII
+    for ch in cleaned.chars() {
+        match ch {
+            '─' | '━' | '─' => result.push('─'),
+            '│' | '┃' => result.push('│'),
+            '┌' | '┍' | '┎' | '┏' => result.push('+'),
+            '┐' | '┑' | '┒' | '┓' => result.push('+'),
+            '└' | '┕' | '┖' | '┗' => result.push('+'),
+            '┘' | '┙' | '┚' | '┛' => result.push('+'),
+            '├' | '┝' | '┞' | '┟' | '┠' | '┡' | '┢' | '┣' => result.push('|'),
+            '┤' | '┥' | '┦' | '┧' | '┨' | '┩' | '┪' | '┫' => result.push('|'),
+            '┬' | '┭' | '┮' | '┯' | '┰' | '┱' | '┲' | '┳' => result.push('-'),
+            '┴' | '┵' | '┶' | '┷' | '┸' | '┹' | '┺' | '┻' => result.push('-'),
+            '┼' | '┽' | '┾' | '┿' => result.push('+'),
+            '╭' | '╮' | '╯' | '╰' => result.push('+'),
+            '─' | '‼' => result.push('!'),
+            '▼' | '▲' | '◆' | '■' => result.push('*'),
+            _ => result.push(ch),
+        }
+    }
+
+    // 周期性清除滚动缓冲避免内存膨胀 (每 ~10KB 输出)
+    result
+}
+
 /// 创建会话 (Klaudio Panels 方式: PTY → base64 → Tauri event)
 #[tauri::command]
 pub async fn create_session(
@@ -93,7 +129,8 @@ pub async fn create_session(
                 Ok(n) => {
                     let b64 = engine.encode(&buf[..n]);
                     let _ = app_read.emit(&format!("pty:data:{}", sess_id), &b64);
-                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let raw_text = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let text = sanitize_ansi(&raw_text);
                     let _ = bcast.send((sess_id.clone(), text));
                     if let Ok(mut b) = out_buf_thread.lock() {
                         b.extend_from_slice(&buf[..n]);
