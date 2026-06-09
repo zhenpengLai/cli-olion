@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { invoke } from "@tauri-apps/api/core";
-import SessionList from "../components/SessionList";
 import DeviceQR from "../components/DeviceQR";
 import { useRemoteControl } from "../hooks/useRemoteControl";
 import "./Dashboard.css";
@@ -28,21 +27,31 @@ interface PermissionMode {
   args: string[];
 }
 
+const CLI_LABELS: Record<string, string> = {
+  claude: "Claude Code",
+  codex: "Codex CLI",
+  gemini: "Gemini CLI",
+  shell: "Local Shell",
+};
+
 export default function Dashboard() {
   const navigate = useNavigate();
   const remote = useRemoteControl();
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [cliConfigs, setCliConfigs] = useState<CliConfig[]>([]);
-  const [selectedCli, setSelectedCli] = useState("claude");
-  const [workingDir, setWorkingDir] = useState("");
   const [dirHistory, setDirHistory] = useState<string[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [showQR, setShowQR] = useState(false);
   const [permModes, setPermModes] = useState<PermissionMode[]>([]);
-  const [selectedPermMode, setSelectedPermMode] = useState("default");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [showQR, setShowQR] = useState(false);
+  const [showCreate, setShowCreate] = useState(false);
 
-  // 远程状态
+  // 创建表单状态
+  const [selectedCli, setSelectedCli] = useState("claude");
+  const [selectedPermMode, setSelectedPermMode] = useState("default");
+  const [workingDir, setWorkingDir] = useState("");
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
+
   const [hasRemoteConfig, setHasRemoteConfig] = useState(false);
   useEffect(() => {
     (async () => {
@@ -50,262 +59,193 @@ export default function Dashboard() {
         const token = await invoke<string | null>("get_token");
         const url = await invoke<string | null>("get_server_url");
         setHasRemoteConfig(!!(token && url));
-      } catch { /* 离线模式 */ }
+      } catch { /* offline */ }
     })();
   }, []);
 
-  // 加载 CLI 配置
   const loadConfigs = useCallback(async () => {
-    try {
-      const configs = await invoke<CliConfig[]>("get_cli_configs");
-      setCliConfigs(configs);
-    } catch { /* ignore */ }
+    try { setCliConfigs(await invoke<CliConfig[]>("get_cli_configs")); } catch { /* */ }
   }, []);
 
-  // 加载目录历史
   const loadDirHistory = useCallback(async () => {
     try {
-      const history = await invoke<string[]>("get_dir_history");
-      setDirHistory(history);
-      if (history.length > 0) setWorkingDir(history[0]);
-    } catch { /* ignore */ }
+      const h = await invoke<string[]>("get_dir_history");
+      setDirHistory(h);
+      if (h.length > 0) setWorkingDir(h[0]);
+    } catch { /* */ }
   }, []);
 
-  // 加载权限模式
   const loadPermModes = useCallback(async (cliType: string) => {
     try {
-      const modes = await invoke<PermissionMode[]>("get_permission_modes", {
-        cliType,
-      });
-      setPermModes(modes);
+      setPermModes(await invoke<PermissionMode[]>("get_permission_modes", { cliType }));
       setSelectedPermMode("default");
-    } catch { /* ignore */ }
+    } catch { /* */ }
   }, []);
 
-  // 刷新会话列表
   const refreshSessions = useCallback(async () => {
-    try {
-      const list = await invoke<SessionInfo[]>("list_sessions");
-      setSessions(list);
-    } catch { /* ignore */ }
+    try { setSessions(await invoke<SessionInfo[]>("list_sessions")); } catch { /* */ }
   }, []);
 
-  useEffect(() => {
-    loadConfigs();
-    loadDirHistory();
-    refreshSessions();
-    const interval = setInterval(refreshSessions, 3000);
-    return () => clearInterval(interval);
+  useEffect(() => { loadConfigs(); loadDirHistory(); refreshSessions();
+    const i = setInterval(refreshSessions, 3000); return () => clearInterval(i);
   }, [loadConfigs, loadDirHistory, refreshSessions]);
 
-  // CLI 类型变化时加载对应权限模式
-  useEffect(() => {
-    loadPermModes(selectedCli);
-  }, [selectedCli, loadPermModes]);
+  useEffect(() => { loadPermModes(selectedCli); }, [selectedCli, loadPermModes]);
 
-  // 打开目录选择框
   const handlePickDir = async () => {
     try {
-      const path = await invoke<string | null>("pick_directory");
-      if (path) {
-        setWorkingDir(path);
-        await invoke("add_dir_history", { dir: path });
-        // 刷新历史列表
-        const history = await invoke<string[]>("get_dir_history");
-        setDirHistory(history);
-      }
-    } catch (e) {
-      console.error("Pick directory failed:", e);
-    }
+      const p = await invoke<string | null>("pick_directory");
+      if (p) { setWorkingDir(p); await invoke("add_dir_history", { dir: p });
+        setDirHistory(await invoke<string[]>("get_dir_history")); }
+    } catch { /* */ }
   };
 
-  // 创建会话
   const handleCreateSession = async () => {
-    if (!workingDir.trim()) {
-      setError("请先选择工作目录");
-      return;
-    }
-    setError("");
-    setLoading(true);
+    if (!workingDir.trim()) { setError("请选择工作目录"); return; }
+    setError(""); setLoading(true);
     try {
-      // 获取权限模式的额外参数
-      const mode = permModes.find((m) => m.id === selectedPermMode);
-      const extraArgs = mode?.args ?? [];
-
-      const sessionId = await invoke<string>("create_session", {
-        cliType: selectedCli,
-        workingDir: workingDir,
-        cols: 80,
-        rows: 24,
-        extraArgs,
+      const mode = permModes.find(m => m.id === selectedPermMode);
+      const sid = await invoke<string>("create_session", {
+        cliType: selectedCli, workingDir, cols: 80, rows: 24,
+        extraArgs: mode?.args ?? [],
       });
-
-      // 保存到历史
       await invoke("add_dir_history", { dir: workingDir });
       await refreshSessions();
-      navigate(`/session/${sessionId}`);
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setLoading(false);
-    }
+      setShowCreate(false);
+      navigate(`/session/${sid}`);
+    } catch (e) { setError(String(e)); } finally { setLoading(false); }
   };
 
-  const handleKillSession = async (sessionId: string) => {
-    try {
-      await invoke("kill_session", { sessionId });
-      await refreshSessions();
-    } catch { /* ignore */ }
+  const handleKill = async (sid: string) => {
+    try { await invoke("kill_session", { sessionId: sid }); await refreshSessions(); } catch { /* */ }
   };
 
-  const handleOpenTerminal = (sessionId: string) => {
-    navigate(`/session/${sessionId}`);
-  };
-
-  // 判断是否为 Claude Code（显示权限选项）
-  const showPermModes = selectedCli === "claude" || selectedCli === "codex";
+  const handleOpen = (sid: string) => { setActiveSessionId(sid); navigate(`/session/${sid}`); };
 
   return (
-    <div className="dashboard-page">
-      <header className="dashboard-header">
-        <h1>CLI Remote Manager</h1>
-        <div className="header-info">
-          {hasRemoteConfig ? (
-            <>
-              <span className={`remote-status status-${remote.status.toLowerCase()}`}>
-                {remote.isConnected ? "🟢 远端已连接" :
-                 remote.status === "Connecting" ? "🟡 连接中" :
-                 remote.status === "Reconnecting" ? "🟠 重连中" : "⚫ 未连接"}
-              </span>
-              {!remote.isConnected ? (
-                <button className="btn-connect" onClick={remote.connect} disabled={remote.loading}>
-                  {remote.loading ? "..." : "连接"}
-                </button>
-              ) : (
-                <button className="btn-disconnect" onClick={remote.disconnect}>断开</button>
-              )}
-              <button className="btn-qr" onClick={() => setShowQR(true)}>📱</button>
-            </>
-          ) : (
-            <>
-              <span className="remote-status status-disconnected">🏠 离线模式</span>
-              <button className="btn-connect" onClick={() => navigate("/login")}>
-                配置远程
-              </button>
-            </>
-          )}
-          <span className="session-count">{sessions.length} 个会话</span>
+    <div className="dashboard-layout">
+      {/* ====== 左侧边栏 ====== */}
+      <aside className="sidebar">
+        <div className="sidebar-header">
+          <h1 className="logo">CLI Remote</h1>
+          <div className="sidebar-status">
+            <span className={`dot ${remote.isConnected ? "on" : "off"}`} />
+            <span className="status-text">
+              {remote.isConnected ? "已连接" : hasRemoteConfig ? "未连接" : "离线"}
+            </span>
+          </div>
         </div>
-      </header>
 
-      <div className="dashboard-content">
-        {/* ===== 创建会话 ===== */}
-        <section className="create-section">
-          <h2>创建新会话</h2>
-          <div className="create-form">
-            {/* 第一行: CLI 类型 + 权限模式 */}
-            <div className="form-row">
-              <select
-                value={selectedCli}
-                onChange={(e) => setSelectedCli(e.target.value)}
-                className="select-cli"
-              >
-                {cliConfigs.map((cfg) => {
-                  const key = cfg.executable.includes("claude") ? "claude" :
+        {/* 新建会话按钮 */}
+        <div className="sidebar-create">
+          <button
+            className={`btn-new-session ${showCreate ? "active" : ""}`}
+            onClick={() => setShowCreate(!showCreate)}
+          >
+            <span className="plus-icon">{showCreate ? "−" : "+"}</span>
+            新建会话
+          </button>
+
+          {showCreate && (
+            <div className="create-panel">
+              <select value={selectedCli} onChange={e => setSelectedCli(e.target.value)}>
+                {cliConfigs.map(cfg => {
+                  const k = cfg.executable.includes("claude") ? "claude" :
                     cfg.executable.includes("codex") ? "codex" :
                     cfg.executable.includes("gemini") ? "gemini" : "shell";
-                  return <option key={key} value={key}>{cfg.name}</option>;
+                  return <option key={k} value={k}>{CLI_LABELS[k] || cfg.name}</option>;
                 })}
               </select>
 
-              {showPermModes && permModes.length > 0 && (
-                <select
-                  value={selectedPermMode}
-                  onChange={(e) => setSelectedPermMode(e.target.value)}
-                  className="select-perm"
-                  title={permModes.find(m => m.id === selectedPermMode)?.description}
-                >
-                  {permModes.map((m) => (
-                    <option key={m.id} value={m.id} title={m.description}>
-                      {m.label}
-                    </option>
-                  ))}
+              {(selectedCli === "claude" || selectedCli === "codex") && permModes.length > 0 && (
+                <select value={selectedPermMode} onChange={e => setSelectedPermMode(e.target.value)}>
+                  {permModes.map(m => <option key={m.id} value={m.id} title={m.description}>{m.label}</option>)}
                 </select>
               )}
-            </div>
 
-            {/* 第二行: 工作目录 */}
-            <div className="form-row">
-              <div className="dir-picker">
-                <input
-                  type="text"
-                  value={workingDir}
-                  onChange={(e) => setWorkingDir(e.target.value)}
-                  placeholder="选择工作目录..."
-                  list="dir-history"
-                  className="input-dir"
-                />
-                <datalist id="dir-history">
-                  {dirHistory.map((d) => (
-                    <option key={d} value={d} />
-                  ))}
-                </datalist>
-                <button onClick={handlePickDir} className="btn-browse" type="button">
-                  📂 浏览
-                </button>
+              <div className="dir-row">
+                <input value={workingDir} onChange={e => setWorkingDir(e.target.value)}
+                  placeholder="工作目录" list="dirs" />
+                <datalist id="dirs">{dirHistory.map(d => <option key={d} value={d} />)}</datalist>
+                <button onClick={handlePickDir} className="btn-browse">📂</button>
               </div>
-              <button
-                onClick={handleCreateSession}
-                disabled={loading || !workingDir.trim()}
-                className="btn-create"
-              >
-                {loading ? "创建中..." : `启动 ${cliConfigs.find(c => {
-                  const k = c.executable.includes("claude") ? "claude" : c.executable.includes("codex") ? "codex" : c.executable.includes("gemini") ? "gemini" : "shell";
-                  return k === selectedCli;
-                })?.name || selectedCli}`}
+
+              {dirHistory.length > 0 && (
+                <div className="dir-history">
+                  {dirHistory.slice(0, 4).map(d => (
+                    <button key={d} onClick={() => setWorkingDir(d)} title={d} className="dir-chip">
+                      {d.split("\\").pop() || d}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {error && <div className="error-msg">{error}</div>}
+              <button onClick={handleCreateSession} disabled={loading || !workingDir.trim()}
+                className="btn-create">
+                {loading ? "创建中..." : "启动"}
               </button>
             </div>
+          )}
+        </div>
 
-            {error && <div className="error-msg">{error}</div>}
-
-            {/* 权限模式说明 */}
-            {showPermModes && permModes.length > 0 && (
-              <div className="perm-hint">
-                💡 {permModes.find(m => m.id === selectedPermMode)?.description}
+        {/* 会话列表 */}
+        <nav className="session-nav">
+          <div className="nav-title">会话 ({sessions.length})</div>
+          {sessions.length === 0 && <div className="nav-empty">暂无会话</div>}
+          {sessions.map(s => (
+            <div key={s.id}
+              className={`session-item ${s.id === activeSessionId ? "active" : ""} status-${s.status}`}
+              onClick={() => handleOpen(s.id)}
+            >
+              <span className="session-dot" />
+              <div className="session-info">
+                <span className="session-name">{CLI_LABELS[s.cli_type] || s.cli_type}</span>
+                <span className="session-dir">{s.working_dir.split("\\").pop() || s.working_dir}</span>
               </div>
-            )}
-          </div>
-        </section>
-
-        {/* ===== 历史目录 ===== */}
-        {dirHistory.length > 0 && (
-          <section className="history-section">
-            <h2>最近使用</h2>
-            <div className="history-list">
-              {dirHistory.slice(0, 5).map((dir) => (
-                <button
-                  key={dir}
-                  className="history-item"
-                  onClick={() => setWorkingDir(dir)}
-                  title={dir}
-                >
-                  📁 {dir.length > 50 ? "..." + dir.slice(-47) : dir}
-                </button>
-              ))}
+              <button className="btn-close" onClick={e => { e.stopPropagation(); handleKill(s.id); }}
+                title="关闭">×</button>
             </div>
-          </section>
-        )}
+          ))}
+        </nav>
 
-        {/* ===== 会话列表 ===== */}
-        <section className="sessions-section">
-          <h2>活跃会话</h2>
-          <SessionList
-            sessions={sessions}
-            onOpen={handleOpenTerminal}
-            onKill={handleKillSession}
-          />
-        </section>
-      </div>
+        {/* 底部工具栏 */}
+        <div className="sidebar-footer">
+          {hasRemoteConfig ? (
+            <button onClick={remote.isConnected ? remote.disconnect : remote.connect}
+              className={`btn-remote ${remote.isConnected ? "connected" : ""}`}>
+              {remote.isConnected ? "断开远程" : "连接远程"}
+            </button>
+          ) : (
+            <button onClick={() => navigate("/login")} className="btn-remote">配置远程</button>
+          )}
+          <button onClick={() => setShowQR(true)} className="btn-qr-small" title="绑定设备">📱</button>
+        </div>
+      </aside>
+
+      {/* ====== 右侧主区域 ====== */}
+      <main className="main-area">
+        <div className="welcome">
+          <h2>CLI Remote Manager</h2>
+          <p>选择一个会话开始，或点击 + 创建新会话</p>
+          <div className="shortcuts">
+            {cliConfigs.slice(0, 4).map(cfg => {
+              const k = cfg.executable.includes("claude") ? "claude" :
+                cfg.executable.includes("codex") ? "codex" :
+                cfg.executable.includes("gemini") ? "gemini" : "shell";
+              return (
+                <button key={k} className="shortcut-card"
+                  onClick={() => { setSelectedCli(k); setShowCreate(true); }}>
+                  <span className="card-icon">
+                    {k === "claude" ? "🧠" : k === "codex" ? "💻" : k === "gemini" ? "💎" : "⬛"}
+                  </span>
+                  <span className="card-label">{CLI_LABELS[k]}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </main>
 
       {showQR && <DeviceQR onClose={() => setShowQR(false)} />}
     </div>
