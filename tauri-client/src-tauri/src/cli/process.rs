@@ -99,40 +99,34 @@ pub fn spawn_pty(
         })
         .context("Failed to open PTY")?;
 
-    // Windows: 如果命令是 .cmd/.bat 脚本，需要通过 cmd.exe /c 执行
+    // Windows: 处理 .cmd/.bat 脚本
     #[cfg(target_os = "windows")]
     let (actual_command, actual_args): (String, Vec<String>) = {
-        let ext = std::path::Path::new(command)
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_lowercase();
-
-        if ext == "cmd" || ext == "bat" {
-            let mut cmd_args = vec!["/c".to_string(), command.to_string()];
-            cmd_args.extend(args.iter().map(|s| s.to_string()));
-            ("cmd.exe".to_string(), cmd_args)
-        } else {
-            // Also try to resolve via `which` — npm global tools often install as .cmd
-            match which::which(command) {
-                Ok(resolved_path) => {
-                    let resolved_ext = resolved_path
-                        .extension()
-                        .and_then(|e| e.to_str())
-                        .unwrap_or("")
-                        .to_lowercase();
-                    if resolved_ext == "cmd" || resolved_ext == "bat" {
-                        let mut cmd_args = vec!["/c".to_string(), command.to_string()];
-                        cmd_args.extend(args.iter().map(|s| s.to_string()));
-                        ("cmd.exe".to_string(), cmd_args)
-                    } else {
-                        (command.to_string(), args.iter().map(|s| s.to_string()).collect())
-                    }
+        match which::which(command) {
+            Ok(resolved_path) => {
+                let resolved_ext = resolved_path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
+                if resolved_ext == "cmd" || resolved_ext == "bat" {
+                    // 对于 .cmd/.bat: 使用 cmd.exe /k 保持交互, /c 会在子进程启动后立即退出
+                    // 关键: 使用 call 命令确保等待子进程
+                    let mut cmd_args = vec![
+                        "/c".to_string(),
+                        "call".to_string(),
+                        resolved_path.to_string_lossy().to_string(),
+                    ];
+                    cmd_args.extend(args.iter().map(|s| s.to_string()));
+                    ("cmd.exe".to_string(), cmd_args)
+                } else {
+                    // 直接可执行文件 (.exe)
+                    (resolved_path.to_string_lossy().to_string(), args.iter().map(|s| s.to_string()).collect())
                 }
-                Err(_) => {
-                    // 找不到，尝试直接执行（可能失败）
-                    (command.to_string(), args.iter().map(|s| s.to_string()).collect())
-                }
+            }
+            Err(_) => {
+                // 找不到: 尝试直接执行 (可能是一个 PATH 中的 .exe)
+                (command.to_string(), args.iter().map(|s| s.to_string()).collect())
             }
         }
     };
