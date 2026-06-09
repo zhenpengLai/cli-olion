@@ -82,8 +82,11 @@ pub async fn create_session(
     let emit_id = session_id.clone();
     let app_read = app.clone();
 
-    // 读取线程 → base64 encode → emit event
+    // 读取线程: 延迟启动等待前端监听器就绪, base64 encode → emit event
     std::thread::spawn(move || {
+        // 等待前端导航完成并注册事件监听器
+        std::thread::sleep(std::time::Duration::from_secs(1));
+
         let engine = base64::engine::general_purpose::STANDARD;
         let mut reader = reader;
         let mut buf = [0u8; 4096];
