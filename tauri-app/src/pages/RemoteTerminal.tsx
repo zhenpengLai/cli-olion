@@ -22,16 +22,14 @@ export default function RemoteTerminal() {
 
   const send = (d:any) => { if (wsRef.current?.readyState===WebSocket.OPEN) wsRef.current.send(JSON.stringify(d)); };
 
-  // WebSocket — use ref to avoid StrictMode double-connect
-  const wsConnected = useRef(false);
+  // WebSocket
   useEffect(() => {
-    if (!deviceId||!serverUrl||!token||wsConnected.current) return;
-    wsConnected.current = true;
+    if (!deviceId||!serverUrl||!token) return;
     const ws = new WebSocket(serverUrl.replace("https://","wss://").replace("http://","ws://")+`/ws/app?token=${token}`);
     ws.onopen = () => { setConnected(true); send({type:"subscribe",device_id:deviceId}); };
-    ws.onclose = () => { setConnected(false); wsConnected.current = false; };
+    ws.onclose = () => setConnected(false);
     wsRef.current = ws;
-    return () => { ws.onopen = ws.onclose = null; ws.close(); };
+    return () => { ws.close(); };
   }, [deviceId, serverUrl, token]);
 
   // xterm

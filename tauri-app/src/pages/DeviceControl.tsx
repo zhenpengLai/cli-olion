@@ -30,15 +30,12 @@ export default function DeviceControl() {
     send({type:"command",target_device:deviceId||"",request_id:`r${Date.now()}`,id:Date.now(),method,params:params||{}});
   }, [send, deviceId]);
 
-  // WebSocket connection (ref 防 StrictMode 双连)
-  const wsConnected = useRef(false);
+  // WebSocket connection
   useEffect(() => {
-    if (!deviceId||!serverUrl||!token||wsConnected.current) return;
-    wsConnected.current = true;
+    if (!deviceId||!serverUrl||!token) return;
     const ws = new WebSocket(serverUrl.replace("https://","wss://").replace("http://","ws://")+`/ws/app?token=${token}`);
     wsRef.current = ws;
     ws.onopen = () => { send({type:"subscribe",device_id:deviceId}); sendCmd("session/list"); };
-    ws.onclose = () => { wsConnected.current = false; };
     ws.onmessage = (e) => {
       try {
         const m = JSON.parse(e.data);
@@ -52,7 +49,7 @@ export default function DeviceControl() {
         }
       } catch {}
     };
-    return () => { ws.onopen=ws.onmessage=null; ws.close(); };
+    return () => { ws.close(); };
   }, [deviceId, serverUrl, token, send, sendCmd]);
 
   // Poll sessions every 3s
