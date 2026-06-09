@@ -118,6 +118,8 @@ export default function Dashboard() {
       if(!resp.ok){ setLoginErr(data.message||"请求失败"); return; }
       await invoke("save_token",{token:data.token}); await invoke("save_server_url",{url:loginForm.server});
       setHasRemote(true); setShowLogin(false);
+      // 登录后自动建立设备连接
+      try { await invoke("start_remote_connection"); } catch(e) { console.error("Auto-connect failed:",e); }
     } catch { setLoginErr("无法连接服务器"); }
   };
 
@@ -184,10 +186,10 @@ export default function Dashboard() {
               <span className="dev-val">{deviceId.slice(0,16)}...</span>
             </div>
           )}
-          {hasRemote ? (
-            <button onClick={remote.isConnected?remote.disconnect:remote.connect} className={`btn-connect ${remote.isConnected?"on":""}`}>
-              {remote.isConnected?"断开":"连接"}
-            </button>
+          {hasRemote && !remote.isConnected ? (
+            <button onClick={remote.connect} className="btn-connect">连接远程</button>
+          ) : hasRemote && remote.isConnected ? (
+            <button onClick={remote.disconnect} className="btn-connect on">断开远程</button>
           ) : (
             <button onClick={()=>setShowLogin(true)} className="btn-connect btn-login">登录远程</button>
           )}
