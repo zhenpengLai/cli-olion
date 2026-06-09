@@ -93,8 +93,8 @@ pub async fn create_session(
                 Ok(n) => {
                     let b64 = engine.encode(&buf[..n]);
                     let _ = app_read.emit(&format!("pty:data:{}", sess_id), &b64);
-                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
-                    let _ = bcast.send((sess_id.clone(), text));
+                    // 用 base64 编码避免 ANSI 序列被 String 转换截断
+                    let _ = bcast.send((sess_id.clone(), b64));
                     if let Ok(mut b) = out_buf_thread.lock() {
                         b.extend_from_slice(&buf[..n]);
                         if b.len() > 1_000_000 { *b = b[b.len()-500000..].to_vec(); }

@@ -69,8 +69,9 @@ export default function RemoteTerminal() {
         prev?.call(ws, e);
         try {
           const m=JSON.parse(e.data);
-          if (m.type==="event" && m.session_id===activeSid) {
-            term.write(m.data||"");
+          if (m.type==="event" && m.session_id===activeSid && typeof m.data==="string") {
+            // base64 → Uint8Array (避免 ANSI 在 String/JSON 中断裂)
+            try { const b=atob(m.data); const u=new Uint8Array(b.length); for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i); term.write(u); } catch { term.write(m.data); }
           } else if (m.type==="response" && m.payload?.result && typeof m.payload.result==="string" && m.payload.result.length>0) {
             // session/output history: decode base64 and write all at once
             const binary = atob(m.payload.result);

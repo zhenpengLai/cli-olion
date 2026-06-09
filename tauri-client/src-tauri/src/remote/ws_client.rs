@@ -176,8 +176,9 @@ impl RemoteClient {
                             if ws_writer.send(Message::Text(json.into())).await.is_err() { break; }
                         }
                     }
-                    Ok((sid, text)) = global_events.recv() => {
-                        let evt = OuterMessage::event("stdout", &sid, &text);
+                    Ok((sid, data)) = global_events.recv() => {
+                        // data 现在是 base64 编码 (避免 ANSI 截断)
+                        let evt = OuterMessage::event("stdout", &sid, &data);
                         if let Ok(json) = evt.to_json() {
                             if ws_writer.send(Message::Text(json.into())).await.is_err() { break; }
                         }
