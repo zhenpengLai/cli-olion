@@ -74,14 +74,15 @@ pub async fn create_session(
         .map_err(|e| format!("writer: {}", e))?;
     let master = std::sync::Arc::new(std::sync::Mutex::new(pair.master));
 
-    let emit_id = session_id.clone();
     let app_read = app.clone();
 
     // 创建输出缓冲区 (用于 session/output 历史回放)
     let out_buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
     let out_buf_thread = out_buf.clone();
 
-    // 读取线程: base64 encode → emit event + 写入 buffer
+    // 读取线程: base64 → Tauri event + 全局广播(WS用) + buffer
+    let sess_id = session_id.clone();
+    let bcast = state.manager.global_event_tx();
     std::thread::spawn(move || {
         let engine = base64::engine::general_purpose::STANDARD;
         let mut reader = reader;
@@ -91,8 +92,9 @@ pub async fn create_session(
                 Ok(0) => break,
                 Ok(n) => {
                     let b64 = engine.encode(&buf[..n]);
-                    let _ = app_read.emit(&format!("pty:data:{}", emit_id), &b64);
-                    // 同时也写入缓冲区供历史查询
+                    let _ = app_read.emit(&format!("pty:data:{}", sess_id), &b64);
+                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let _ = bcast.send((sess_id.clone(), text));
                     if let Ok(mut b) = out_buf_thread.lock() {
                         b.extend_from_slice(&buf[..n]);
                         if b.len() > 1_000_000 { *b = b[b.len()-500000..].to_vec(); }
@@ -101,7 +103,7 @@ pub async fn create_session(
                 Err(_) => break,
             }
         }
-        let _ = app_read.emit(&format!("pty:exit:{}", emit_id), 0i32);
+        let _ = app_read.emit(&format!("pty:exit:{}", sess_id), 0i32);
     });
 
     // 用 Arc 保持 child 存活

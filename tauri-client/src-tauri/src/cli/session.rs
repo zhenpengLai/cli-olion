@@ -65,7 +65,6 @@ struct CliSession {
     info: SessionInfo,
     output_tx: broadcast::Sender<String>,
     output_buffer: Arc<Mutex<Vec<u8>>>,
-    /// 必须保持 PTY master 存活 (drop 会关闭 PTY)
     _master: Option<Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>>,
 }
 
@@ -73,8 +72,8 @@ struct CliSession {
 pub struct CliManager {
     sessions: RwLock<HashMap<String, CliSession>>,
     cli_configs: RwLock<HashMap<String, CliConfig>>,
-    /// 当前工作目录（可选，用于重定向到默认位置）
     default_working_dir: Mutex<PathBuf>,
+    global_event_tx: broadcast::Sender<(String, String)>,
 }
 
 impl CliManager {
@@ -135,6 +134,7 @@ impl CliManager {
             sessions: RwLock::new(HashMap::new()),
             cli_configs: RwLock::new(cli_configs),
             default_working_dir: Mutex::new(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))),
+            global_event_tx: broadcast::channel::<(String, String)>(256).0,
         }
     }
 
@@ -568,6 +568,11 @@ impl CliManager {
         results.sort_by(|a, b| b.modified.cmp(&a.modified));
         results.truncate(50);
         results
+    }
+
+    /// 全局事件广播发送端 (WS客户端订阅此通道)
+    pub fn global_event_tx(&self) -> broadcast::Sender<(String, String)> {
+        self.global_event_tx.clone()
     }
 
     /// 获取会话的 broadcast 发送端（用于添加新的订阅）

@@ -157,7 +157,10 @@ impl RemoteClient {
         let command_rx_arc = self.command_rx.clone();
         let device_id = self.config.device_id.clone();
 
-        // ===== 发送任务: 心跳 + 响应转发 =====
+        // 订阅全局事件广播 (会话输出 → WS → 服务器 → 移动端)
+        let mut global_events = cli_manager.global_event_tx().subscribe();
+
+        // ===== 发送任务: 心跳 + 响应 + 实时输出事件 =====
         let mut send_handle = tokio::spawn(async move {
             let mut command_rx = command_rx_arc.lock().await;
             let mut heartbeat_tick = tokio::time::interval(heartbeat_interval);
@@ -170,6 +173,12 @@ impl RemoteClient {
                     }
                     Some(resp) = command_rx.recv() => {
                         if let Ok(json) = resp.to_json() {
+                            if ws_writer.send(Message::Text(json.into())).await.is_err() { break; }
+                        }
+                    }
+                    Ok((sid, text)) = global_events.recv() => {
+                        let evt = OuterMessage::event("stdout", &sid, &text);
+                        if let Ok(json) = evt.to_json() {
                             if ws_writer.send(Message::Text(json.into())).await.is_err() { break; }
                         }
                     }
