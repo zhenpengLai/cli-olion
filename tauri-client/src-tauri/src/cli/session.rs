@@ -72,7 +72,7 @@ impl CliManager {
     pub fn new() -> Self {
         let mut cli_configs = HashMap::new();
 
-        // Windows: 优先使用 .exe 文件 (避免 .cmd wrapper 的子进程问题)
+        // Windows: 优先使用 .exe 文件
         #[cfg(target_os = "windows")]
         let claude_exe = "claude.exe";
         #[cfg(not(target_os = "windows"))]
@@ -83,9 +83,8 @@ impl CliManager {
             CliConfig {
                 name: "Claude Code".into(),
                 executable: claude_exe.into(),
-                args: vec![
-                    "--dangerously-skip-permissions".into(),
-                ],
+                // 先用最小参数测试基础 PTY 是否能正常通信
+                args: vec![],
             },
         );
 
@@ -235,26 +234,15 @@ impl CliManager {
     }
 
     /// 向指定会话发送输入
-    /// 参考 Claude Code Manager: 逐字符发送 (20ms 延迟) 以兼容 Ink TUI raw mode
     pub async fn send_input(&self, session_id: &str, data: &str) -> Result<()> {
         let sessions = self.sessions.read().await;
         let session = sessions
             .get(session_id)
             .with_context(|| format!("Session not found: {}", session_id))?;
 
-        // 逐字符发送，模拟真实键盘输入
-        // TUI (Ink/React) 在 raw mode 下处理按键事件，一次性写入可能丢失
-        // 换行符和回车不延迟（它们是命令提交信号）
-        for ch in data.chars() {
-            let mut buf = [0u8; 4];
-            let encoded = ch.encode_utf8(&mut buf);
-            session.process.write(encoded.as_bytes())?;
-            if ch != '\n' && ch != '\r' {
-                // 每个字符间隔 ~20ms (参考实现)
-                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            }
-        }
-
+        let mut writer = session.process.writer.lock().unwrap();
+        writer.write_all(data.as_bytes())?;
+        writer.flush()?;
         Ok(())
     }
 
@@ -383,14 +371,16 @@ impl CliManager {
             .map(|s| s.info.clone())
     }
 
-    /// 调整终端尺寸
+    /// 调整终端尺寸 (通过 ANSI escape + writer)
     pub async fn resize(&self, session_id: &str, cols: u16, rows: u16) -> Result<()> {
         let sessions = self.sessions.read().await;
         let session = sessions
             .get(session_id)
             .with_context(|| format!("Session not found: {}", session_id))?;
 
-        session.process.resize(cols, rows)?;
+        let resize_seq = format!("\x1b[8;{};{}t", rows, cols);
+        let mut writer = session.process.writer.lock().unwrap();
+        writer.write_all(resize_seq.as_bytes())?;
         Ok(())
     }
 
@@ -401,9 +391,9 @@ impl CliManager {
             .remove(session_id)
             .with_context(|| format!("Session not found: {}", session_id))?;
 
-        session.process.kill()?;
+        session.process.child.kill()
+            .with_context(|| format!("Failed to kill session {}", session_id))?;
         session.info.status = SessionStatus::Killed;
-
         tracing::info!("Session {} killed", session_id);
         Ok(())
     }
@@ -440,6 +430,36 @@ impl CliManager {
             .with_context(|| format!("Session not found: {}", session_id))?;
         let len = session.output_buffer.lock().unwrap().len();
         Ok(len)
+    }
+
+    /// 注册外部创建的 PTY session (Klaudio Panels 方式)
+    pub async fn register_session(
+        &self,
+        session_id: &str,
+        writer: Box<dyn std::io::Write + Send>,
+        mut child: Box<dyn portable_pty::Child + Send + Sync>,
+        work_dir: &std::path::Path,
+        cli_type: &str,
+    ) {
+        let writer = Arc::new(Mutex::new(writer));
+        let info = SessionInfo {
+            id: session_id.to_string(),
+            cli_type: cli_type.to_string(),
+            status: SessionStatus::Running,
+            working_dir: work_dir.to_string_lossy().to_string(),
+            created_at: Utc::now().to_rfc3339(),
+            exit_code: None,
+        };
+
+        let (output_tx, _) = broadcast::channel::<String>(256);
+        let session = CliSession {
+            process: process::PtyProcess { pid: 0, writer: writer.clone(), child },
+            _reader_handle: tokio::spawn(async {}),
+            info,
+            output_tx,
+            output_buffer: Arc::new(Mutex::new(Vec::new())),
+        };
+        self.sessions.write().await.insert(session_id.to_string(), session);
     }
 
     /// 获取会话的 broadcast 发送端（用于添加新的订阅）

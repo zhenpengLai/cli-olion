@@ -1,32 +1,16 @@
 //! CLI 会话管理 Tauri Commands
+//! 参考 Klaudio Panels: base64 编码 + app.emit 推送 PTY 输出
 
 use crate::CliState;
+use base64::Engine;
+use tauri::{AppHandle, Emitter};
+use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+use std::io::Read;
 
-/// 读取会话输出 (polling 方式，前端每 80ms 调用)
-#[tauri::command]
-pub async fn read_output(
-    state: tauri::State<'_, CliState>,
-    session_id: String,
-) -> Result<Vec<u8>, String> {
-    state.manager.read_output(&session_id).await
-        .map_err(|e| format!("读取输出失败: {}", e))
-}
-
-/// 调试: 获取会话缓冲区大小
-#[tauri::command]
-pub async fn debug_session(
-    state: tauri::State<'_, CliState>,
-    session_id: String,
-) -> Result<String, String> {
-    let buf_size = state.manager.debug_buffer_size(&session_id).await
-        .map_err(|e| format!("调试失败: {}", e))?;
-    let info = state.manager.get(&session_id).await;
-    Ok(format!("buf={}bytes status={:?}", buf_size, info.map(|i| i.status)))
-}
-
-/// 创建会话，返回 session_id
+/// 创建会话 (Klaudio Panels 方式: PTY → base64 → Tauri event)
 #[tauri::command]
 pub async fn create_session(
+    app: AppHandle,
     state: tauri::State<'_, CliState>,
     cli_type: String,
     working_dir: String,
@@ -34,18 +18,98 @@ pub async fn create_session(
     rows: u16,
     extra_args: Option<Vec<String>>,
 ) -> Result<String, String> {
+    let config = state.manager.get_cli_config(&cli_type).await
+        .ok_or_else(|| format!("Unknown CLI type: {}", cli_type))?;
+
     let work_dir = if working_dir.is_empty() {
-        None
+        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
     } else {
-        Some(std::path::Path::new(&working_dir))
+        std::path::PathBuf::from(&working_dir)
     };
 
-    let (session_id, _output_rx) = state
-        .manager
-        .create_with_args(&cli_type, work_dir, cols, rows, extra_args.unwrap_or_default())
-        .await
-        .map_err(|e| format!("创建会话失败: {}", e))?;
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let mut all_args: Vec<String> = config.args.clone();
+    all_args.push("--session-id".into());
+    all_args.push(session_id.clone());
+    if let Some(extras) = extra_args {
+        all_args.extend(extras);
+    }
 
+    // ===== Klaudio Panels PTY 方式 =====
+    let pty_system = native_pty_system();
+    let pair = pty_system
+        .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+        .map_err(|e| format!("openpty: {}", e))?;
+
+    #[cfg(target_os = "windows")]
+    let (binary, spawn_args): (String, Vec<String>) = {
+        // Windows: 找到实际 .exe
+        match which::which(&config.executable) {
+            Ok(p) => {
+                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+                if ext == "cmd" || ext == "bat" {
+                    // .cmd/.bat 用 PowerShell 包装
+                    let ps_cmd = format!("& '{}' {}", p.display(), all_args.join(" "));
+                    ("powershell.exe".into(), vec![
+                        "-NoLogo".into(), "-NoProfile".into(), "-NonInteractive".into(),
+                        "-Command".into(), ps_cmd,
+                    ])
+                } else {
+                    (p.to_string_lossy().to_string(), all_args)
+                }
+            }
+            Err(_) => (config.executable.clone(), all_args),
+        }
+    };
+    #[cfg(not(target_os = "windows"))]
+    let (binary, spawn_args): (String, Vec<String>) = (config.executable.clone(), all_args);
+
+    let mut cmd = CommandBuilder::new(&binary);
+    for a in &spawn_args { cmd.arg(a); }
+    cmd.cwd(&work_dir);
+    cmd.env("TERM", "xterm-256color");
+
+    let child = pair.slave.spawn_command(cmd)
+        .map_err(|e| format!("spawn: {}", e))?;
+    drop(pair.slave);
+
+    // reader: 阻塞线程读取 PTY 输出
+    let reader = pair.master.try_clone_reader()
+        .map_err(|e| format!("reader: {}", e))?;
+    let writer = pair.master.take_writer()
+        .map_err(|e| format!("writer: {}", e))?;
+
+    let emit_id = session_id.clone();
+    let app_read = app.clone();
+
+    // 读取线程 → base64 encode → emit event
+    std::thread::spawn(move || {
+        let engine = base64::engine::general_purpose::STANDARD;
+        let mut reader = reader;
+        let mut buf = [0u8; 4096];
+        loop {
+            match reader.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let b64 = engine.encode(&buf[..n]);
+                    let _ = app_read.emit(&format!("pty:data:{}", emit_id), &b64);
+                }
+                Err(_) => break,
+            }
+        }
+        let _ = app_read.emit(&format!("pty:exit:{}", emit_id), 0i32);
+    });
+
+    // 存储 session 信息用于输入/终止
+    state.manager.register_session(
+        &session_id,
+        writer,
+        child,
+        &work_dir,
+        &cli_type,
+    ).await;
+
+    tracing::info!("Session {} created via PTY (Klaudio method)", session_id);
     Ok(session_id)
 }
 

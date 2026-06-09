@@ -17,9 +17,9 @@ use tokio::sync::mpsc;
 /// 已启动的 PTY 进程句柄
 pub struct PtyProcess {
     /// 子进程（用于 wait/kill）
-    child: Box<dyn portable_pty::Child + Send + Sync>,
+    pub child: Box<dyn portable_pty::Child + Send + Sync>,
     /// PTY 主端写入器
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    pub writer: Arc<Mutex<Box<dyn Write + Send>>>,
     /// 进程 ID
     pub pid: u32,
 }
@@ -151,19 +151,7 @@ pub fn spawn_pty(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
 
-    // 清除 Claude Code 相关环境变量，防止嵌套 session / 继承父进程状态
-    // 参考: https://github.com/zjw49246/Claude-Code-Manager/blob/main/docs/pty-interactive-mode.md
-    let claude_vars: Vec<String> = std::env::vars()
-        .filter(|(k, _)| {
-            let upper = k.to_uppercase();
-            upper.contains("CLAUDE") || upper.contains("CLAUDECODE") || upper.contains("AI_AGENT")
-        })
-        .map(|(k, _)| k)
-        .collect();
-    for var in &claude_vars {
-        cmd.env_remove(var);
-    }
-
+    // Phase 2 debug: 暂时不清除环境变量，先验证基础 PTY 通信
     let child = pair
         .slave
         .spawn_command(cmd)
