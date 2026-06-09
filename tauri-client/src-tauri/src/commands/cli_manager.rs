@@ -13,6 +13,7 @@ pub async fn create_session(
     working_dir: String,
     cols: u16,
     rows: u16,
+    extra_args: Option<Vec<String>>,
 ) -> Result<String, String> {
     let manager = &state.manager;
 
@@ -23,7 +24,7 @@ pub async fn create_session(
     };
 
     manager
-        .create(&cli_type, work_dir, cols, rows)
+        .create_with_args(&cli_type, work_dir, cols, rows, extra_args.unwrap_or_default())
         .await
         .map_err(|e| format!("创建会话失败: {}", e))
 }

@@ -51,6 +51,10 @@ pub fn run() {
             commands::remote::start_remote_connection,
             commands::remote::stop_remote_connection,
             commands::remote::get_connection_status,
+            commands::ui::pick_directory,
+            commands::ui::add_dir_history,
+            commands::ui::get_dir_history,
+            commands::ui::get_permission_modes,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

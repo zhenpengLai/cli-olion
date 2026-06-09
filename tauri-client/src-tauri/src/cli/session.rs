@@ -257,6 +257,64 @@ impl CliManager {
             .collect()
     }
 
+    /// 创建带额外参数的 CLI 会话（用于权限模式等）
+    pub async fn create_with_args(
+        &self,
+        cli_type: &str,
+        working_dir: Option<&Path>,
+        cols: u16,
+        rows: u16,
+        extra_args: Vec<String>,
+    ) -> Result<String> {
+        let config = self
+            .get_cli_config(cli_type)
+            .await
+            .with_context(|| format!("Unknown CLI type: {}", cli_type))?;
+
+        let session_id = uuid::Uuid::new_v4().to_string();
+        let work_dir = match working_dir {
+            Some(d) => d.to_path_buf(),
+            None => self.default_working_dir.lock().unwrap().clone(),
+        };
+
+        let (output_tx, _output_rx) = mpsc::unbounded_channel();
+
+        // 合并默认参数 + 额外参数
+        let mut all_args: Vec<String> = config.args.clone();
+        all_args.extend(extra_args);
+
+        let args_refs: Vec<&str> = all_args.iter().map(|s| s.as_str()).collect();
+
+        let (process, reader_handle) = process::spawn_pty(
+            &config.executable,
+            &args_refs,
+            &work_dir,
+            cols,
+            rows,
+            output_tx.clone(),
+        )?;
+
+        let info = SessionInfo {
+            id: session_id.clone(),
+            cli_type: cli_type.to_string(),
+            status: SessionStatus::Running,
+            working_dir: work_dir.to_string_lossy().to_string(),
+            created_at: Utc::now().to_rfc3339(),
+            exit_code: None,
+        };
+
+        let session = CliSession {
+            process,
+            _reader_handle: reader_handle,
+            info: info.clone(),
+            output_tx: output_tx.clone(),
+        };
+
+        self.sessions.write().await.insert(session_id.clone(), session);
+        tracing::info!("Session {} created: {} (dir={})", session_id, config.name, info.working_dir);
+        Ok(session_id)
+    }
+
     /// 获取单个会话信息
     pub async fn get(&self, session_id: &str) -> Option<SessionInfo> {
         self.sessions
