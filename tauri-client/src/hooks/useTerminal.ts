@@ -2,26 +2,23 @@ import { useEffect, useRef, useCallback } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { WebLinksAddon } from "@xterm/addon-web-links";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
 
 interface UseTerminalOptions {
   sessionId: string;
-  onOutput?: (data: string) => void;
 }
 
-export function useTerminal({ sessionId, onOutput }: UseTerminalOptions) {
+export function useTerminal({ sessionId }: UseTerminalOptions) {
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const initializedRef = useRef(false);
 
-  // 初始化 xterm.js
-  const initTerminal = useCallback((): (() => void) | undefined => {
-    if (initializedRef.current || !containerRef.current) return undefined;
-    initializedRef.current = true;
+  useEffect(() => {
+    if (!containerRef.current || !sessionId) return;
 
+    // 1. 创建 xterm.js 实例
     const term = new Terminal({
       cursorBlink: true,
       fontSize: 14,
@@ -30,56 +27,50 @@ export function useTerminal({ sessionId, onOutput }: UseTerminalOptions) {
         background: "#0f0f23",
         foreground: "#e0e0e0",
         cursor: "#00d4aa",
-        selectionBackground: "#00d4aa44",
-        black: "#1a1a2e",
-        red: "#ff4757",
-        green: "#00d4aa",
-        yellow: "#ffa502",
-        blue: "#3742fa",
-        magenta: "#a855f7",
-        cyan: "#06b6d4",
-        white: "#e0e0e0",
-        brightBlack: "#4a4a6a",
-        brightRed: "#ff6b81",
-        brightGreen: "#7bed9f",
-        brightYellow: "#eccc68",
-        brightBlue: "#70a1ff",
-        brightMagenta: "#c084fc",
-        brightCyan: "#67e8f9",
-        brightWhite: "#ffffff",
       },
-      allowProposedApi: true,
       scrollback: 10000,
       convertEol: true,
     });
 
-    // Fit addon — 自适应容器
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     fitAddonRef.current = fitAddon;
 
-    // WebGL addon — 硬件加速
     try {
-      const webglAddon = new WebglAddon();
-      term.loadAddon(webglAddon);
-    } catch {
-      console.warn("WebGL 不可用，回退到 Canvas 渲染");
-    }
+      term.loadAddon(new WebglAddon());
+    } catch { /* fallback to canvas */ }
 
-    // Web links addon
-    const webLinksAddon = new WebLinksAddon();
-    term.loadAddon(webLinksAddon);
-
-    // 挂载到 DOM
     term.open(containerRef.current);
     fitAddon.fit();
 
-    // 用户输入 → Tauri command
+    // 2. 直接写入欢迎信息验证终端渲染
+    term.writeln("\x1b[1;32m┌─────────────────────────────┐\x1b[0m");
+    term.writeln("\x1b[1;32m│  CLI Remote Terminal Ready   │\x1b[0m");
+    term.writeln("\x1b[1;32m│  Session: " + sessionId.substring(0, 8) + "...            │\x1b[0m");
+    term.writeln("\x1b[1;32m└─────────────────────────────┘\x1b[0m");
+    term.writeln("");
+
+    // 3. 用户输入 → Rust 后端
     term.onData((data) => {
-      invoke("send_input", { sessionId, data }).catch(console.error);
+      invoke("send_input", { sessionId, data }).catch((e) =>
+        term.writeln("\x1b[31mInput error: " + e + "\x1b[0m")
+      );
     });
 
-    // ResizeObserver 自动适配
+    // 4. 监听 Rust 后端推送的输出事件
+    const eventName = `session-output-${sessionId}`;
+    let unlisten: (() => void) | undefined;
+
+    listen<string>(eventName, (event) => {
+      term.write(event.payload);
+    }).then((fn) => {
+      unlisten = fn;
+      term.writeln("\x1b[90m[输出监听已连接]\x1b[0m");
+    }).catch((e) => {
+      term.writeln("\x1b[31m[事件监听失败: " + e + "]\x1b[0m");
+    });
+
+    // 5. ResizeObserver
     const observer = new ResizeObserver(() => {
       fitAddon.fit();
       invoke("resize_session", {
@@ -92,47 +83,16 @@ export function useTerminal({ sessionId, onOutput }: UseTerminalOptions) {
 
     terminalRef.current = term;
 
-    // 订阅会话输出事件（通过 Tauri events）
-    const unlistenPromise = (async () => {
-      const { listen } = await import("@tauri-apps/api/event");
-      const eventName = `session-output-${sessionId}`;
-      const unlisten = await listen<string>(eventName, (event) => {
-        term.write(event.payload);
-        onOutput?.(event.payload);
-      });
-      return unlisten;
-    })();
-
+    // 6. 清理
     return () => {
       observer.disconnect();
+      unlisten?.();
       term.dispose();
-      unlistenPromise.then((unlisten) => unlisten());
     };
-  }, [sessionId, onOutput]);
+  }, [sessionId]);
 
-  useEffect(() => {
-    const cleanup = initTerminal();
-    return () => {
-      cleanup?.();
-      initializedRef.current = false;
-      terminalRef.current = null;
-    };
-  }, [initTerminal]);
+  const focus = useCallback(() => terminalRef.current?.focus(), []);
+  const fit = useCallback(() => fitAddonRef.current?.fit(), []);
 
-  // 直接写入终端
-  const write = useCallback((data: string) => {
-    terminalRef.current?.write(data);
-  }, []);
-
-  // 聚焦终端
-  const focus = useCallback(() => {
-    terminalRef.current?.focus();
-  }, []);
-
-  // 刷新尺寸
-  const fit = useCallback(() => {
-    fitAddonRef.current?.fit();
-  }, []);
-
-  return { containerRef, write, focus, fit, terminalRef };
+  return { containerRef, focus, fit };
 }

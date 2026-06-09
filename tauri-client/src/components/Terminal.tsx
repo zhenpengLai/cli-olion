@@ -8,23 +8,13 @@ interface TerminalProps {
 }
 
 export default function Terminal({ sessionId, onReady }: TerminalProps) {
-  const { containerRef, focus, fit } = useTerminal({
-    sessionId,
-  });
+  const { containerRef, focus } = useTerminal({ sessionId });
 
   useEffect(() => {
     onReady?.();
   }, [onReady]);
 
   return (
-    <div
-      className="terminal-container"
-      ref={containerRef}
-      onClick={focus}
-      onDoubleClick={() => {
-        fit();
-        focus();
-      }}
-    />
+    <div className="terminal-container" ref={containerRef} onClick={focus} />
   );
 }
