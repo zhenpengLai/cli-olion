@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebglAddon } from "@xterm/addon-webgl";
 import "@xterm/xterm/css/xterm.css";
 import "./RemoteTerminal.css";
 
@@ -26,10 +27,14 @@ export default function RemoteTerminal() {
   useEffect(() => {
     if (!deviceId||!serverUrl||!token) return;
     const ws = new WebSocket(serverUrl.replace("https://","wss://").replace("http://","ws://")+`/ws/app?token=${token}`);
+    ws.binaryType = "arraybuffer";
     ws.onopen = () => {
       setConnected(true);
       send({type:"subscribe",device_id:deviceId});
-      if (activeSid) send({type:"command",target_device:deviceId,request_id:`rh${Date.now()}`,id:Date.now(),method:"session/output",params:{session_id:activeSid}});
+      // 延迟请求历史: 确保服务端 subscribe 已生效再推送事件
+      if (activeSid) setTimeout(()=>{
+        send({type:"command",target_device:deviceId,request_id:`rh${Date.now()}`,id:Date.now(),method:"session/output",params:{session_id:activeSid}});
+      }, 150);
     };
     ws.onclose = () => setConnected(false);
     wsRef.current = ws;
@@ -46,10 +51,12 @@ export default function RemoteTerminal() {
       cursorBlink:true, fontSize:12, fontFamily:'Menlo,monospace',
       theme:{background:"#0f0f23",foreground:"#e0e0e0",cursor:"#00d4aa"},
       scrollback:10000, convertEol:true,
+      allowTransparency: false,   // 减少合成层开销
+      smoothScrollDuration: 0,    // 高吞吐场景关闭平滑滚动
       allowProposedApi: true,
     });
-    term.options.fontSize = 12;
     const fit = new FitAddon(); term.loadAddon(fit);
+    try { term.loadAddon(new WebglAddon()); } catch { /* Canvas2D 降级 */ }
     term.open(el); fit.fit();
 
     // xterm 键盘输入: 回车 \r 替换 \n
@@ -61,23 +68,29 @@ export default function RemoteTerminal() {
     const obs = new ResizeObserver(()=>fit.fit());
     obs.observe(el);
 
-    // Attach stdout + history to WS
+    // Attach stdout + history to WS (binary 数据帧直传, 无 base64/JSON 开销)
     const ws = wsRef.current;
     if (ws) {
       const prev = ws.onmessage;
       ws.onmessage = (e) => {
+        // 二进制帧: [0x01][4B sid_len][sid_utf8][4B data_len][raw_bytes]
+        if (e.data instanceof ArrayBuffer) {
+          const view = new DataView(e.data);
+          if (view.getUint8(0) !== 0x01) return;
+          const sidLen = view.getUint32(1);
+          const sid = new TextDecoder().decode(new Uint8Array(e.data, 5, sidLen));
+          if (sid !== activeSid) return;
+          const dataOff = 5 + sidLen;
+          const dataLen = view.getUint32(dataOff);
+          term.write(new Uint8Array(e.data, dataOff + 4, dataLen));
+          return;
+        }
+        // 文本消息: JSON 控制 / 兼容旧格式事件
         prev?.call(ws, e);
         try {
           const m=JSON.parse(e.data);
           if (m.type==="event" && m.session_id===activeSid && typeof m.data==="string") {
-            // base64 → Uint8Array (避免 ANSI 在 String/JSON 中断裂)
-            try { const b=atob(m.data); const u=new Uint8Array(b.length); for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i); term.write(u); } catch { term.write(m.data); }
-          } else if (m.type==="response" && m.payload?.result && typeof m.payload.result==="string" && m.payload.result.length>0) {
-            // session/output history: decode base64 and write all at once
-            const binary = atob(m.payload.result);
-            const bytes = new Uint8Array(binary.length);
-            for (let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
-            term.write(bytes);
+            try { const raw=atob(m.data); const u=new Uint8Array(raw.length); for(let i=0;i<raw.length;i++)u[i]=raw.charCodeAt(i); term.write(u); } catch { term.write(m.data); }
           }
         } catch {}
       };

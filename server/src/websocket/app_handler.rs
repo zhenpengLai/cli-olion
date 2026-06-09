@@ -12,6 +12,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 use crate::api::auth::Claims;
+use crate::websocket::hub::WsMessage;
 use crate::AppState;
 
 /// App WebSocket 连接查询参数
@@ -56,7 +57,7 @@ async fn handle_app_socket(
     );
 
     // 3. 创建消息通道并注册到 Hub
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<WsMessage>();
     hub.register_app(app_conn_id.clone(), tx).await;
 
     // 4. 拆分 WebSocket
@@ -69,8 +70,14 @@ async fn handle_app_socket(
     let mut send_task = tokio::spawn(async move {
         loop {
             match rx.recv().await {
-                Some(text) => {
+                Some(WsMessage::Text(text)) => {
                     if let Err(e) = ws_sender.send(Message::Text(text.into())).await {
+                        tracing::debug!("App {} send error: {}", app_id_send, e);
+                        break;
+                    }
+                }
+                Some(WsMessage::Binary(data)) => {
+                    if let Err(e) = ws_sender.send(Message::Binary(data.into())).await {
                         tracing::debug!("App {} send error: {}", app_id_send, e);
                         break;
                     }
@@ -128,7 +135,7 @@ async fn handle_app_socket(
                                 // 向 App 返回错误
                                 let err_msg = e.to_rpc_error(payload.id);
                                 if let Ok(json) = err_msg.to_json() {
-                                    let _ = hub_recv.send_to_app(&app_id_recv, json).await;
+                                    let _ = hub_recv.send_text_to_app(&app_id_recv, json).await;
                                 }
                             }
                         }

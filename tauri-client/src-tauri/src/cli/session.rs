@@ -9,12 +9,17 @@
 
 use super::process;
 use anyhow::{Context, Result};
+use base64::Engine;
 use chrono::Utc;
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, mpsc, RwLock};
+
+fn b64enc(data: &[u8]) -> String {
+    base64::engine::general_purpose::STANDARD.encode(data)
+}
 
 /// 目录下的历史会话
 #[derive(Debug, Clone, Serialize)]
@@ -73,7 +78,7 @@ pub struct CliManager {
     sessions: RwLock<HashMap<String, CliSession>>,
     cli_configs: RwLock<HashMap<String, CliConfig>>,
     default_working_dir: Mutex<PathBuf>,
-    global_event_tx: broadcast::Sender<(String, String)>,
+    global_event_tx: broadcast::Sender<(String, Vec<u8>)>,
 }
 
 impl CliManager {
@@ -134,7 +139,7 @@ impl CliManager {
             sessions: RwLock::new(HashMap::new()),
             cli_configs: RwLock::new(cli_configs),
             default_working_dir: Mutex::new(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))),
-            global_event_tx: broadcast::channel::<(String, String)>(256).0,
+            global_event_tx: broadcast::channel::<(String, Vec<u8>)>(256).0,
         }
     }
 
@@ -193,7 +198,7 @@ impl CliManager {
         let bcast_tx = output_tx.clone();
         let out_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
         let out_buf_clone = out_buf.clone();
-        let (pty_tx, mut pty_rx) = mpsc::unbounded_channel::<String>();
+        let (pty_tx, mut pty_rx) = mpsc::unbounded_channel::<Vec<u8>>();
 
         let args_refs: Vec<&str> = config.args.iter().map(|s| s.as_str()).collect();
 
@@ -206,15 +211,15 @@ impl CliManager {
             pty_tx,
         )?;
 
-        // 桥接: mpsc → broadcast + buffer
+        // 桥接: mpsc(Vec<u8>) → broadcast(base64) + buffer(raw)
         tokio::spawn(async move {
-            while let Some(text) = pty_rx.recv().await {
-                let _ = bcast_tx.send(text.clone());
+            while let Some(data) = pty_rx.recv().await {
+                // broadcast 发送 base64 (避免 ANSI/String 截断)
+                let _ = bcast_tx.send(b64enc(&data));
                 if let Ok(mut buf) = out_buf_clone.lock() {
-                    buf.extend_from_slice(text.as_bytes());
-                    // 限制缓冲区大小 1MB
-                    if buf.len() > 1_000_000 {
-                        let keep = buf.len() - 500_000;
+                    buf.extend_from_slice(&data);
+                    if buf.len() > 500_000 {
+                        let keep = buf.len() - 250_000;
                         *buf = buf[keep..].to_vec();
                     }
                 }
@@ -305,7 +310,7 @@ impl CliManager {
 
         // PTY 输出 → mpsc → broadcast (桥接)
         let bcast_tx = output_tx.clone();
-        let (pty_tx, mut pty_rx) = mpsc::unbounded_channel::<String>();
+        let (pty_tx, mut pty_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let out_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
         let out_buf_clone = out_buf.clone();
 
@@ -326,23 +331,22 @@ impl CliManager {
             pty_tx,
         )?;
 
-        // 后台桥接: mpsc → broadcast + 写入缓冲区供 polling 读取
+        // 后台桥接: mpsc(Vec<u8>) → broadcast(base64) + buffer(raw)
         let out_buf_writer = out_buf_clone.clone();
         let sid = session_id.clone();
         tokio::spawn(async move {
             tracing::info!("Bridge task started for session {}", sid);
             let mut msg_count = 0u64;
-            while let Some(text) = pty_rx.recv().await {
+            while let Some(data) = pty_rx.recv().await {
                 msg_count += 1;
                 if msg_count <= 3 {
-                    tracing::info!("Bridge recv msg#{} ({} bytes) for session {}: {:?}",
-                        msg_count, text.len(), sid, &text[..text.len().min(100)]);
+                    tracing::info!("Bridge recv msg#{} ({} bytes) for session {}", msg_count, data.len(), sid);
                 }
-                let _ = bcast_tx.send(text.clone());
+                let _ = bcast_tx.send(b64enc(&data));
                 if let Ok(mut buf) = out_buf_writer.lock() {
-                    buf.extend_from_slice(text.as_bytes());
-                    if buf.len() > 1_000_000 {
-                        let keep = buf.len() - 500_000;
+                    buf.extend_from_slice(&data);
+                    if buf.len() > 500_000 {
+                        let keep = buf.len() - 250_000;
                         *buf = buf[keep..].to_vec();
                     }
                 }
@@ -571,7 +575,7 @@ impl CliManager {
     }
 
     /// 全局事件广播发送端 (WS客户端订阅此通道)
-    pub fn global_event_tx(&self) -> broadcast::Sender<(String, String)> {
+    pub fn global_event_tx(&self) -> broadcast::Sender<(String, Vec<u8>)> {
         self.global_event_tx.clone()
     }
 

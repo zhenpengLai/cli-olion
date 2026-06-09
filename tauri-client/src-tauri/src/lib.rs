@@ -58,6 +58,7 @@ pub fn run() {
             commands::cli_manager::resize_session,
             commands::cli_manager::rename_session,
             commands::cli_manager::list_directory_sessions,
+            commands::cli_manager::replay_session_history,
             commands::remote::start_remote_connection,
             commands::remote::stop_remote_connection,
             commands::remote::get_connection_status,

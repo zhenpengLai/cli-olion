@@ -7,8 +7,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
 
-/// WebSocket 消息类型
-pub type WsMessage = String;
+/// WebSocket 消息 — 控制消息走 Text，数据流走 Binary
+#[derive(Debug, Clone)]
+pub enum WsMessage {
+    Text(String),
+    Binary(Vec<u8>),
+}
+
+impl WsMessage {
+    pub fn text(s: impl Into<String>) -> Self { WsMessage::Text(s.into()) }
+    pub fn binary(data: Vec<u8>) -> Self { WsMessage::Binary(data) }
+}
 
 /// 设备连接发送器
 pub type DeviceSender = mpsc::UnboundedSender<WsMessage>;
@@ -103,12 +112,22 @@ impl ConnectionManager {
         Ok(())
     }
 
+    /// 发送文本消息到指定设备 (便捷方法)
+    pub async fn send_text_to_device(&self, device_id: &str, text: impl Into<String>) -> Result<(), SendError> {
+        self.send_to_device(device_id, WsMessage::text(text)).await
+    }
+
     /// 发送消息到指定 App
     pub async fn send_to_app(&self, app_conn_id: &str, msg: WsMessage) -> Result<(), SendError> {
         let senders = self.app_senders.read().await;
         let sender = senders.get(app_conn_id).ok_or(SendError::AppNotFound)?;
         sender.send(msg).map_err(|_| SendError::ChannelClosed)?;
         Ok(())
+    }
+
+    /// 发送文本消息到指定 App (便捷方法)
+    pub async fn send_text_to_app(&self, app_conn_id: &str, text: impl Into<String>) -> Result<(), SendError> {
+        self.send_to_app(app_conn_id, WsMessage::text(text)).await
     }
 
     /// 广播消息到订阅某个设备的所有 App
@@ -128,6 +147,11 @@ impl ConnectionManager {
                 }
             }
         }
+    }
+
+    /// 广播文本消息到订阅者 (便捷方法)
+    pub async fn broadcast_text_to_subscribers(&self, device_id: &str, text: impl Into<String>) {
+        self.broadcast_to_device_subscribers(device_id, WsMessage::text(text)).await
     }
 
     /// 检查设备是否在线
@@ -218,7 +242,7 @@ mod tests {
         let hub = ConnectionManager::new();
 
         // 注册 App
-        let (app_tx, mut app_rx) = mpsc::unbounded_channel();
+        let (app_tx, mut app_rx) = mpsc::unbounded_channel::<WsMessage>();
         hub.register_app("app-1".into(), app_tx).await;
 
         // 订阅设备
@@ -226,19 +250,21 @@ mod tests {
         assert_eq!(hub.subscriber_count("dev-1").await, 1);
 
         // 广播消息
-        hub.broadcast_to_device_subscribers("dev-1", r#"{"type":"event","data":"hello"}"#.into())
-            .await;
+        hub.broadcast_text_to_subscribers("dev-1", r#"{"type":"event","data":"hello"}"#).await;
 
         let received = app_rx.recv().await;
         assert!(received.is_some());
-        assert!(received.unwrap().contains("hello"));
+        match received.unwrap() {
+            WsMessage::Text(t) => assert!(t.contains("hello")),
+            _ => panic!("Expected Text message"),
+        }
     }
 
     #[tokio::test]
     async fn test_unsubscribe_cleans_up() {
         let hub = ConnectionManager::new();
 
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::unbounded_channel::<WsMessage>();
         hub.register_app("app-1".into(), tx).await;
 
         hub.subscribe_device("app-1", "dev-1").await;
@@ -252,25 +278,26 @@ mod tests {
     async fn test_send_to_device() {
         let hub = ConnectionManager::new();
 
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::unbounded_channel::<WsMessage>();
         hub.register_device("dev-1".into(), tx).await;
 
-        let result = hub
-            .send_to_device("dev-1", r#"{"type":"ping"}"#.into())
-            .await;
+        let result = hub.send_text_to_device("dev-1", r#"{"type":"ping"}"#).await;
         assert!(result.is_ok());
 
         let received = rx.recv().await;
-        assert_eq!(received, Some(r#"{"type":"ping"}"#.to_string()));
+        match received {
+            Some(WsMessage::Text(t)) => assert_eq!(t, r#"{"type":"ping"}"#),
+            _ => panic!("Expected Text message"),
+        }
     }
 
     #[tokio::test]
     async fn test_send_to_nonexistent_device() {
         let hub = ConnectionManager::new();
-        let result = hub.send_to_device("ghost", "{}".into()).await;
+        let result = hub.send_text_to_device("ghost", "{}").await;
         assert!(result.is_err());
         match result.unwrap_err() {
-            SendError::DeviceNotFound => {} // expected
+            SendError::DeviceNotFound => {}
             e => panic!("Expected DeviceNotFound, got {:?}", e),
         }
     }
@@ -278,8 +305,26 @@ mod tests {
     #[tokio::test]
     async fn test_send_to_nonexistent_app() {
         let hub = ConnectionManager::new();
-        let result = hub.send_to_app("ghost", "{}".into()).await;
+        let result = hub.send_text_to_app("ghost", "{}").await;
         assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_binary_message_relay() {
+        let hub = ConnectionManager::new();
+
+        let (app_tx, mut app_rx) = mpsc::unbounded_channel::<WsMessage>();
+        hub.register_app("app-1".into(), app_tx).await;
+        hub.subscribe_device("app-1", "dev-1").await;
+
+        hub.broadcast_to_device_subscribers("dev-1", WsMessage::binary(vec![0x01, 0x02, 0x03])).await;
+
+        let received = app_rx.recv().await;
+        assert!(received.is_some());
+        match received.unwrap() {
+            WsMessage::Binary(data) => assert_eq!(data, vec![0x01, 0x02, 0x03]),
+            _ => panic!("Expected Binary message"),
+        }
     }
 
     #[tokio::test]
@@ -326,13 +371,13 @@ mod tests {
     async fn test_channel_closed_on_send() {
         let hub = ConnectionManager::new();
 
-        let (tx, rx) = mpsc::unbounded_channel::<String>();
+        let (tx, rx) = mpsc::unbounded_channel::<WsMessage>();
         hub.register_device("dev-1".into(), tx).await;
 
         // 关闭接收端
         drop(rx);
 
-        let result = hub.send_to_device("dev-1", "test".into()).await;
+        let result = hub.send_text_to_device("dev-1", "test").await;
         assert!(result.is_err());
         match result.unwrap_err() {
             SendError::ChannelClosed => {}

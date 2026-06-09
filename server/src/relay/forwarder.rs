@@ -36,7 +36,7 @@ pub async fn forward_command(
         target_device: target_device.to_string(),
     });
 
-    hub.send_to_device(target_device, msg_json.to_string()).await
+    hub.send_text_to_device(target_device, msg_json).await
         .map_err(|_| ForwardError::DeviceOffline)?;
     Ok(())
 }
@@ -49,7 +49,7 @@ pub async fn forward_response(
     msg_json: &str,
 ) -> Result<(), ForwardError> {
     let ctx = pending.write().await.remove(request_id).ok_or(ForwardError::RequestNotFound)?;
-    hub.send_to_app(&ctx.app_conn_id, msg_json.to_string()).await
+    hub.send_text_to_app(&ctx.app_conn_id, msg_json).await
         .map_err(|_| ForwardError::AppOffline)?;
     Ok(())
 }

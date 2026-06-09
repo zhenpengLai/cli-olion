@@ -177,11 +177,15 @@ impl RemoteClient {
                         }
                     }
                     Ok((sid, data)) = global_events.recv() => {
-                        // data 现在是 base64 编码 (避免 ANSI 截断)
-                        let evt = OuterMessage::event("stdout", &sid, &data);
-                        if let Ok(json) = evt.to_json() {
-                            if ws_writer.send(Message::Text(json.into())).await.is_err() { break; }
-                        }
+                        // 二进制帧: [0x01][4B sid_len][sid_utf8][4B data_len][raw_bytes]
+                        let sid_bytes = sid.as_bytes();
+                        let mut frame = Vec::with_capacity(9 + sid_bytes.len() + data.len());
+                        frame.push(0x01);
+                        frame.extend_from_slice(&(sid_bytes.len() as u32).to_be_bytes());
+                        frame.extend_from_slice(sid_bytes);
+                        frame.extend_from_slice(&(data.len() as u32).to_be_bytes());
+                        frame.extend_from_slice(&data);
+                        if ws_writer.send(Message::Binary(frame.into())).await.is_err() { break; }
                     }
                     _ = cancel_rx.changed() => { break; }
                 }

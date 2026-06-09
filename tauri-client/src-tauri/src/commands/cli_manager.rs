@@ -86,18 +86,18 @@ pub async fn create_session(
     std::thread::spawn(move || {
         let engine = base64::engine::general_purpose::STANDARD;
         let mut reader = reader;
-        let mut buf = [0u8; 4096];
+        let mut buf = [0u8; 65536];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
                     let b64 = engine.encode(&buf[..n]);
                     let _ = app_read.emit(&format!("pty:data:{}", sess_id), &b64);
-                    // 用 base64 编码避免 ANSI 序列被 String 转换截断
-                    let _ = bcast.send((sess_id.clone(), b64));
+                    // global_event_tx 发送原始字节 (WS binary 直传, 无base64开销)
+                    let _ = bcast.send((sess_id.clone(), buf[..n].to_vec()));
                     if let Ok(mut b) = out_buf_thread.lock() {
                         b.extend_from_slice(&buf[..n]);
-                        if b.len() > 1_000_000 { *b = b[b.len()-500000..].to_vec(); }
+                        if b.len() > 500_000 { *b = b[b.len()-250000..].to_vec(); }
                     }
                 }
                 Err(_) => break,
@@ -205,4 +205,37 @@ pub async fn list_directory_sessions(
     directory: String,
 ) -> Result<Vec<crate::cli::session::DirectorySession>, String> {
     Ok(state.manager.list_directory_sessions(&directory).await)
+}
+
+/// 回放会话历史: 将 output_buffer 分片通过 Tauri 事件流式推送到前端
+/// 前端需先设置好 `pty:data:{session_id}` 监听器再调用
+#[tauri::command]
+pub async fn replay_session_history(
+    app: AppHandle,
+    state: tauri::State<'_, CliState>,
+    session_id: String,
+) -> Result<(), String> {
+    let data = state.manager.read_output(&session_id).await
+        .map_err(|e| format!("读取历史失败: {}", e))?;
+
+    if data.is_empty() {
+        return Ok(());
+    }
+
+    let engine = base64::engine::general_purpose::STANDARD;
+    let event_label = format!("pty:data:{}", session_id);
+    let chunk_size = 65536;
+    let n_chunks = data.len().div_ceil(chunk_size);
+
+    tracing::info!(
+        "Replaying {} bytes history for {} as {} chunks",
+        data.len(), session_id, n_chunks
+    );
+
+    for chunk in data.chunks(chunk_size) {
+        let b64 = engine.encode(chunk);
+        let _ = app.emit(&event_label, &b64);
+    }
+
+    Ok(())
 }

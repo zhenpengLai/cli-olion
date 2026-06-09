@@ -13,6 +13,7 @@ use std::time::Duration;
 use tokio::sync::mpsc;
 
 use crate::api::auth::Claims;
+use crate::websocket::hub::WsMessage;
 use crate::AppState;
 
 
@@ -87,7 +88,7 @@ async fn handle_device_socket(
     }
 
     // 4. 创建消息通道并注册到 Hub
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let (tx, mut rx) = mpsc::unbounded_channel::<WsMessage>();
     hub.register_device(device_id.clone(), tx).await;
 
     // 5. 构建注册成功确认消息
@@ -106,18 +107,22 @@ async fn handle_device_socket(
 
     // 发送任务
     let mut send_task = tokio::spawn(async move {
-        if let Err(e) = ws_sender
-            .send(Message::Text(registered_msg.into()))
-            .await
-        {
+        // 先发送注册确认 (Text)
+        if let Err(e) = ws_sender.send(Message::Text(registered_msg.into())).await {
             tracing::warn!("Failed to send registered confirmation: {}", e);
             return;
         }
 
         loop {
             match rx.recv().await {
-                Some(text) => {
+                Some(WsMessage::Text(text)) => {
                     if let Err(e) = ws_sender.send(Message::Text(text.into())).await {
+                        tracing::debug!("Device {} send error: {}", device_id_clone, e);
+                        break;
+                    }
+                }
+                Some(WsMessage::Binary(data)) => {
+                    if let Err(e) = ws_sender.send(Message::Binary(data.into())).await {
                         tracing::debug!("Device {} send error: {}", device_id_clone, e);
                         break;
                     }
@@ -155,7 +160,7 @@ async fn handle_device_socket(
                                 Ok(shared::protocol::OuterMessage::Ping) => {
                                     let pong = shared::protocol::OuterMessage::pong();
                                     if let Ok(json) = pong.to_json() {
-                                        hub_recv.send_to_device(&device_id_recv, json).await.ok();
+                                        hub_recv.send_text_to_device(&device_id_recv, json).await.ok();
                                     }
                                 }
                                 Ok(shared::protocol::OuterMessage::Response { request_id, payload: _payload }) => {
@@ -173,9 +178,7 @@ async fn handle_device_socket(
                                         &event_kind, &session_id, &data,
                                     );
                                     if let Ok(json) = event_msg.to_json() {
-                                        hub_recv.broadcast_to_device_subscribers(
-                                            &device_id_recv, json,
-                                        ).await;
+                                        hub_recv.broadcast_text_to_subscribers(&device_id_recv, json).await;
                                     }
                                 }
                                 Ok(other) => {
@@ -186,12 +189,18 @@ async fn handle_device_socket(
                                 }
                             }
                         }
+                        Some(Ok(Message::Binary(data))) => {
+                            // 二进制事件帧: 服务器透明转发给订阅者
+                            last_msg_time = tokio::time::Instant::now();
+                            hub_recv.broadcast_to_device_subscribers(
+                                &device_id_recv, WsMessage::binary(data.to_vec()),
+                            ).await;
+                        }
                         Some(Ok(Message::Close(_))) => {
                             tracing::info!("Device {} sent close frame", device_id_recv);
                             break;
                         }
                         Some(Ok(Message::Ping(_))) => {
-                            // 协议层 ping 自动处理
                             last_msg_time = tokio::time::Instant::now();
                         }
                         Some(Err(e)) => {

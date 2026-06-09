@@ -89,7 +89,7 @@ pub fn spawn_pty(
     working_dir: &Path,
     cols: u16,
     rows: u16,
-    output_tx: mpsc::UnboundedSender<String>,
+    output_tx: mpsc::UnboundedSender<Vec<u8>>,
 ) -> Result<(PtyProcess, tokio::task::JoinHandle<()>)> {
     let pty_system = NativePtySystem::default();
     let pair = pty_system
@@ -187,7 +187,7 @@ pub fn spawn_pty(
     // 异步读取任务：从 PTY reader 读取输出并发送到 channel
     let handle = tokio::task::spawn_blocking(move || {
         let mut reader = reader;
-        let mut buf = vec![0u8; 4096];
+        let mut buf = vec![0u8; 65536];
         let mut total_bytes = 0usize;
 
         tracing::info!("PTY reader started for pid {}", pid);
@@ -200,9 +200,8 @@ pub fn spawn_pty(
                 }
                 Ok(n) => {
                     total_bytes += n;
-                    let text = String::from_utf8_lossy(&buf[..n]).to_string();
                     tracing::info!("PTY read {} bytes (total: {}) for pid {}", n, total_bytes, pid);
-                    if output_tx.send(text).is_err() {
+                    if output_tx.send(buf[..n].to_vec()).is_err() {
                         tracing::warn!("PTY output channel closed for pid {}", pid);
                         break;
                     }
@@ -264,7 +263,7 @@ mod tests {
         let collect = async {
             loop {
                 tokio::select! {
-                    Some(text) = rx.recv() => output.push_str(&text),
+                    Some(data) = rx.recv() => output.push_str(&String::from_utf8_lossy(&data)),
                     _ = tokio::time::sleep(tokio::time::Duration::from_secs(2)) => break,
                 }
             }
@@ -308,8 +307,8 @@ mod tests {
         // 等待进程处理写入命令
         tokio::time::sleep(tokio::time::Duration::from_millis(1500)).await;
         let mut output = String::new();
-        while let Ok(text) = rx.try_recv() {
-            output.push_str(&text);
+        while let Ok(data) = rx.try_recv() {
+            output.push_str(&String::from_utf8_lossy(&data));
         }
 
         // PTY write 成功不崩溃即通过
