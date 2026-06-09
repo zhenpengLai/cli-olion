@@ -52,7 +52,11 @@ export default function RemoteTerminal() {
     const fit = new FitAddon(); term.loadAddon(fit);
     term.open(el); fit.fit();
 
-    term.onData(d=>{ send({type:"command",target_device:deviceId||"",request_id:`r${Date.now()}`,id:Date.now(),method:"session/input",params:{session_id:activeSid,data:d}}); });
+    // xterm 键盘输入: 回车 \r 替换 \n
+    term.onData(d=>{
+      const data = d.replace(/\n/g,"\r");
+      send({type:"command",target_device:deviceId||"",request_id:`r${Date.now()}`,id:Date.now(),method:"session/input",params:{session_id:activeSid,data}});
+    });
 
     const obs = new ResizeObserver(()=>fit.fit());
     obs.observe(el);
@@ -83,7 +87,7 @@ export default function RemoteTerminal() {
 
   const handleSend = () => {
     if (!inputText.trim()||!activeSid) return;
-    send({type:"command",target_device:deviceId||"",request_id:`r${Date.now()}`,id:Date.now(),method:"session/input",params:{session_id:activeSid,data:inputText+"\n"}});
+    send({type:"command",target_device:deviceId||"",request_id:`r${Date.now()}`,id:Date.now(),method:"session/input",params:{session_id:activeSid,data:inputText+"\r"}});
     setInputText("");
   };
 
@@ -96,7 +100,7 @@ export default function RemoteTerminal() {
       <div className="rt-body" ref={containerRef} />
       <div className="rt-input-bar">
         <input value={inputText} onChange={e=>setInputText(e.target.value)}
-          onKeyDown={e=>{if(e.key==="Enter")handleSend()}} placeholder="输入命令..." className="rt-input" />
+          onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();handleSend();}}} placeholder="输入命令..." className="rt-input" />
         <button onClick={handleSend} className="rt-send-btn">发送</button>
       </div>
     </div>
