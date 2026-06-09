@@ -9,7 +9,8 @@ import "@xterm/xterm/css/xterm.css";
 import "./Dashboard.css";
 
 interface CliConfig { name: string; executable: string; args: string[]; }
-interface SessionInfo { id: string; cli_type: string; status: string; working_dir: string; created_at: string; exit_code: number | null; }
+interface SessionInfo { id: string; name: string; cli_type: string; status: string; working_dir: string; created_at: string; exit_code: number | null; }
+interface DirSession { id: string; modified: string; }
 interface PermMode { id: string; label: string; description: string; args: string[]; }
 
 const CLI_LABELS: Record<string, string> = { claude: "Claude Code", codex: "Codex CLI", gemini: "Gemini CLI", shell: "Local Shell" };
@@ -35,6 +36,10 @@ export default function Dashboard() {
   const [loginForm, setLoginForm] = useState({ server: "https://localhost:3000", user: "", pass: "" });
   const [loginErr, setLoginErr] = useState("");
   const [isRegister, setIsRegister] = useState(false);
+  const [sessionName, setSessionName] = useState("");
+  const [dirSessions, setDirSessions] = useState<DirSession[]>([]);
+  const [renameId, setRenameId] = useState<string | null>(null);
+  const [renameName, setRenameName] = useState("");
 
   // Term refs
   const termRef = useRef<Terminal | null>(null);
@@ -48,7 +53,9 @@ export default function Dashboard() {
   const refresh = useCallback(async () => { try { setSessions(await invoke<SessionInfo[]>("list_sessions")); } catch {} }, []);
 
   useEffect(() => { loadConfigs(); loadHistory(); refresh(); const i=setInterval(refresh,3000); return ()=>clearInterval(i); }, [loadConfigs,loadHistory,refresh]);
+  const loadDirSessions = useCallback(async (dir:string) => { try { setDirSessions(await invoke<DirSession[]>("list_directory_sessions",{directory:dir})); } catch {} }, []);
   useEffect(() => { loadPerms(selectedCli); }, [selectedCli,loadPerms]);
+  useEffect(() => { if(workingDir) loadDirSessions(workingDir); }, [workingDir,loadDirSessions]);
 
   // Terminal lifecycle
   useEffect(() => {
@@ -77,7 +84,7 @@ export default function Dashboard() {
     setError(""); setLoading(true);
     try {
       const mode = permModes.find(m=>m.id===selectedPerm);
-      const sid = await invoke<string>("create_session",{cliType:selectedCli,workingDir,cols:80,rows:24,extraArgs:mode?.args??[]});
+      const sid = await invoke<string>("create_session",{cliType:selectedCli,workingDir,cols:80,rows:24,extraArgs:mode?.args??[],sessionName:sessionName||null});
       await invoke("add_dir_history",{dir:workingDir});
       await refresh();
       setShowCreate(false);
@@ -86,6 +93,7 @@ export default function Dashboard() {
   };
 
   const handleKill = async (sid:string) => { try { await invoke("kill_session",{sessionId:sid}); await refresh(); if(activeId===sid) setActiveId(null); } catch {} };
+  const handleRename = async (sid:string) => { try { await invoke("rename_session",{sessionId:sid,newName:renameName}); setRenameId(null); await refresh(); } catch {} };
 
   const handleLogin = async () => {
     setLoginErr("");
@@ -121,7 +129,15 @@ export default function Dashboard() {
               onClick={()=>setActiveId(s.id)}>
               <span className="sess-icon">{CLI_ICONS[s.cli_type]||"❓"}</span>
               <div className="sess-body">
-                <span className="sess-name">{CLI_LABELS[s.cli_type]||s.cli_type}</span>
+                {renameId===s.id ? (
+                  <input className="rename-inp" value={renameName} onChange={e=>setRenameName(e.target.value)}
+                    onBlur={()=>handleRename(s.id)} onKeyDown={e=>{if(e.key==="Enter") handleRename(s.id);}}
+                    onClick={e=>e.stopPropagation()} autoFocus />
+                ) : (
+                  <span className="sess-name" onDoubleClick={e=>{e.stopPropagation();setRenameId(s.id);setRenameName(s.name||s.cli_type);}}>
+                    {s.name||CLI_LABELS[s.cli_type]||s.cli_type}
+                  </span>
+                )}
                 <span className="sess-path">{s.working_dir.split("\\").pop()||s.working_dir}</span>
               </div>
               <button className="sess-kill" onClick={e=>{e.stopPropagation();handleKill(s.id);}}>⏻</button>
@@ -188,6 +204,10 @@ export default function Dashboard() {
                 </div>
               )}
               <div className="fld">
+                <label>会话名称</label>
+                <input value={sessionName} onChange={e=>setSessionName(e.target.value)} placeholder={selectedCli==="claude"?"我的 Claude 会话":"可选"} />
+              </div>
+              <div className="fld">
                 <label>工作目录</label>
                 <div className="dir-inp">
                   <input value={workingDir} onChange={e=>setWorkingDir(e.target.value)} placeholder="选择目录..." list="dirs" />
@@ -195,6 +215,22 @@ export default function Dashboard() {
                   <button onClick={handlePickDir} className="btn-browse-sm">浏览</button>
                 </div>
                 {dirHistory.length>0 && <div className="chips">{dirHistory.slice(0,5).map(d=><button key={d} onClick={()=>setWorkingDir(d)} className="chip">{d.split("\\").pop()||d}</button>)}</div>}
+                {dirSessions.length>0 && (
+                  <div className="fld">
+                    <label>📂 目录历史会话 ({dirSessions.length})</label>
+                    <div className="dir-sess-list">
+                      {dirSessions.map(ds=>(
+                        <button key={ds.id} className="dir-sess-item" onClick={()=>{
+                          const resumeName = `Resume ${ds.id.slice(0,8)}`;
+                          invoke<string>("create_session",{cliType:selectedCli,workingDir,cols:80,rows:24,extraArgs:["--resume",ds.id],sessionName:resumeName}).then(async sid=>{await refresh();setShowCreate(false);setActiveId(sid);}).catch(e=>setError(String(e)));
+                        }}>
+                          <span>🕐 {ds.modified}</span>
+                          <span className="dir-sess-id">{ds.id.slice(0,12)}...</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
               {error && <div className="err">{error}</div>}
             </div>
