@@ -21,6 +21,8 @@ pub struct AppState {
     pub db_pool: sqlx::PgPool,
     /// Redis 多路复用连接
     pub redis_conn: redis::aio::MultiplexedConnection,
+    /// WebSocket 连接管理器
+    pub ws_hub: websocket::hub::ConnectionManager,
 }
 
 /// 健康检查端点
@@ -58,6 +60,7 @@ async fn run() -> Result<()> {
         config: config.clone(),
         db_pool,
         redis_conn,
+        ws_hub: websocket::hub::ConnectionManager::new(),
     });
 
     // 构建路由
@@ -91,6 +94,15 @@ async fn run() -> Result<()> {
                     state.clone(),
                     api::middleware::jwt_auth,
                 )),
+        )
+        // WebSocket 端点
+        .route(
+            "/ws/device",
+            get(websocket::device_handler::device_ws_handler),
+        )
+        .route(
+            "/ws/app",
+            get(websocket::app_handler::app_ws_handler),
         )
         .with_state(state);
 

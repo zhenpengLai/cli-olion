@@ -1,5 +1,342 @@
 //! WebSocket 连接管理器
 //!
-//! Phase 1 任务 1.6 实现，此处为占位。
+//! 管理所有设备和 App 的 WebSocket 连接。
+//! 对应设计.txt 第 4.3 节 ConnectionManager 结构。
 
-// 占位：任务 1.6 中实现
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::{mpsc, RwLock};
+
+/// WebSocket 消息类型
+pub type WsMessage = String;
+
+/// 设备连接发送器
+pub type DeviceSender = mpsc::UnboundedSender<WsMessage>;
+
+/// App 连接发送器
+pub type AppSender = mpsc::UnboundedSender<WsMessage>;
+
+/// WebSocket 连接管理器
+///
+/// 使用 Arc<RwLock<HashMap>> 管理连接映射。
+/// 设备端和 App 端各自维护独立的 sender map。
+#[derive(Clone, Default)]
+pub struct ConnectionManager {
+    /// device_id -> 设备端 WebSocket 消息发送通道
+    device_senders: Arc<RwLock<HashMap<String, DeviceSender>>>,
+    /// app_conn_id -> App 端 WebSocket 消息发送通道
+    app_senders: Arc<RwLock<HashMap<String, AppSender>>>,
+    /// device_id -> 订阅该设备的 app_conn_id 列表（用于事件广播）
+    device_subscribers: Arc<RwLock<HashMap<String, Vec<String>>>>,
+}
+
+impl ConnectionManager {
+    /// 创建新的连接管理器
+    pub fn new() -> Self {
+        ConnectionManager {
+            device_senders: Arc::new(RwLock::new(HashMap::new())),
+            app_senders: Arc::new(RwLock::new(HashMap::new())),
+            device_subscribers: Arc::new(RwLock::new(HashMap::new())),
+        }
+    }
+
+    /// 注册设备连接
+    pub async fn register_device(&self, device_id: String, tx: DeviceSender) {
+        tracing::info!("Device connected: {}", device_id);
+        self.device_senders.write().await.insert(device_id, tx);
+    }
+
+    /// 注册 App 连接
+    pub async fn register_app(&self, conn_id: String, tx: AppSender) {
+        tracing::info!("App connected: {}", conn_id);
+        self.app_senders.write().await.insert(conn_id, tx);
+    }
+
+    /// 注销设备连接
+    pub async fn unregister_device(&self, device_id: &str) {
+        tracing::info!("Device disconnected: {}", device_id);
+        self.device_senders.write().await.remove(device_id);
+        // 清理该设备的所有订阅
+        self.device_subscribers.write().await.remove(device_id);
+    }
+
+    /// 注销 App 连接，并清理其所有订阅
+    pub async fn unregister_app(&self, conn_id: &str) {
+        tracing::info!("App disconnected: {}", conn_id);
+        self.app_senders.write().await.remove(conn_id);
+
+        // 从所有设备的订阅列表中移除该 App
+        let mut subscribers = self.device_subscribers.write().await;
+        for subs in subscribers.values_mut() {
+            subs.retain(|id| id != conn_id);
+        }
+        // 清理空列表
+        subscribers.retain(|_, v| !v.is_empty());
+    }
+
+    /// App 订阅某个设备的输出事件
+    pub async fn subscribe_device(&self, app_conn_id: &str, device_id: &str) {
+        tracing::info!("App {} subscribed to device {}", app_conn_id, device_id);
+        let mut subs = self.device_subscribers.write().await;
+        subs.entry(device_id.to_string())
+            .or_default()
+            .push(app_conn_id.to_string());
+    }
+
+    /// App 取消订阅某个设备
+    pub async fn unsubscribe_device(&self, app_conn_id: &str, device_id: &str) {
+        tracing::info!("App {} unsubscribed from device {}", app_conn_id, device_id);
+        let mut subs = self.device_subscribers.write().await;
+        if let Some(list) = subs.get_mut(device_id) {
+            list.retain(|id| id != app_conn_id);
+            if list.is_empty() {
+                subs.remove(device_id);
+            }
+        }
+    }
+
+    /// 发送消息到指定设备
+    pub async fn send_to_device(&self, device_id: &str, msg: WsMessage) -> Result<(), SendError> {
+        let senders = self.device_senders.read().await;
+        let sender = senders.get(device_id).ok_or(SendError::DeviceNotFound)?;
+        sender.send(msg).map_err(|_| SendError::ChannelClosed)?;
+        Ok(())
+    }
+
+    /// 发送消息到指定 App
+    pub async fn send_to_app(&self, app_conn_id: &str, msg: WsMessage) -> Result<(), SendError> {
+        let senders = self.app_senders.read().await;
+        let sender = senders.get(app_conn_id).ok_or(SendError::AppNotFound)?;
+        sender.send(msg).map_err(|_| SendError::ChannelClosed)?;
+        Ok(())
+    }
+
+    /// 广播消息到订阅某个设备的所有 App
+    pub async fn broadcast_to_device_subscribers(
+        &self,
+        device_id: &str,
+        msg: WsMessage,
+    ) {
+        let subs = self.device_subscribers.read().await;
+        if let Some(app_ids) = subs.get(device_id) {
+            let senders = self.app_senders.read().await;
+            for app_id in app_ids {
+                if let Some(sender) = senders.get(app_id) {
+                    if sender.send(msg.clone()).is_err() {
+                        tracing::warn!("Failed to send to app {} (channel closed)", app_id);
+                    }
+                }
+            }
+        }
+    }
+
+    /// 检查设备是否在线
+    pub async fn is_device_online(&self, device_id: &str) -> bool {
+        self.device_senders.read().await.contains_key(device_id)
+    }
+
+    /// 获取当前在线设备数
+    pub async fn device_count(&self) -> usize {
+        self.device_senders.read().await.len()
+    }
+
+    /// 获取当前在线 App 数
+    pub async fn app_count(&self) -> usize {
+        self.app_senders.read().await.len()
+    }
+
+    /// 获取某个设备的订阅者数量
+    pub async fn subscriber_count(&self, device_id: &str) -> usize {
+        self.device_subscribers
+            .read()
+            .await
+            .get(device_id)
+            .map(|v| v.len())
+            .unwrap_or(0)
+    }
+}
+
+/// 发送错误
+#[derive(Debug)]
+pub enum SendError {
+    /// 目标设备不存在（未连接或离线）
+    DeviceNotFound,
+    /// 目标 App 不存在
+    AppNotFound,
+    /// 通道已关闭（接收端断开）
+    ChannelClosed,
+}
+
+impl std::fmt::Display for SendError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SendError::DeviceNotFound => write!(f, "Device not found"),
+            SendError::AppNotFound => write!(f, "App not found"),
+            SendError::ChannelClosed => write!(f, "Channel closed"),
+        }
+    }
+}
+
+impl std::error::Error for SendError {}
+
+// ==================== 测试 ====================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn test_register_and_unregister_device() {
+        let hub = ConnectionManager::new();
+        assert_eq!(hub.device_count().await, 0);
+
+        let (tx, _rx) = mpsc::unbounded_channel();
+        hub.register_device("dev-1".into(), tx).await;
+        assert_eq!(hub.device_count().await, 1);
+        assert!(hub.is_device_online("dev-1").await);
+
+        hub.unregister_device("dev-1").await;
+        assert_eq!(hub.device_count().await, 0);
+        assert!(!hub.is_device_online("dev-1").await);
+    }
+
+    #[tokio::test]
+    async fn test_register_and_unregister_app() {
+        let hub = ConnectionManager::new();
+        assert_eq!(hub.app_count().await, 0);
+
+        let (tx, _rx) = mpsc::unbounded_channel();
+        hub.register_app("app-1".into(), tx).await;
+        assert_eq!(hub.app_count().await, 1);
+
+        hub.unregister_app("app-1").await;
+        assert_eq!(hub.app_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn test_subscribe_and_broadcast() {
+        let hub = ConnectionManager::new();
+
+        // 注册 App
+        let (app_tx, mut app_rx) = mpsc::unbounded_channel();
+        hub.register_app("app-1".into(), app_tx).await;
+
+        // 订阅设备
+        hub.subscribe_device("app-1", "dev-1").await;
+        assert_eq!(hub.subscriber_count("dev-1").await, 1);
+
+        // 广播消息
+        hub.broadcast_to_device_subscribers("dev-1", r#"{"type":"event","data":"hello"}"#.into())
+            .await;
+
+        let received = app_rx.recv().await;
+        assert!(received.is_some());
+        assert!(received.unwrap().contains("hello"));
+    }
+
+    #[tokio::test]
+    async fn test_unsubscribe_cleans_up() {
+        let hub = ConnectionManager::new();
+
+        let (tx, _rx) = mpsc::unbounded_channel();
+        hub.register_app("app-1".into(), tx).await;
+
+        hub.subscribe_device("app-1", "dev-1").await;
+        assert_eq!(hub.subscriber_count("dev-1").await, 1);
+
+        hub.unsubscribe_device("app-1", "dev-1").await;
+        assert_eq!(hub.subscriber_count("dev-1").await, 0);
+    }
+
+    #[tokio::test]
+    async fn test_send_to_device() {
+        let hub = ConnectionManager::new();
+
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        hub.register_device("dev-1".into(), tx).await;
+
+        let result = hub
+            .send_to_device("dev-1", r#"{"type":"ping"}"#.into())
+            .await;
+        assert!(result.is_ok());
+
+        let received = rx.recv().await;
+        assert_eq!(received, Some(r#"{"type":"ping"}"#.to_string()));
+    }
+
+    #[tokio::test]
+    async fn test_send_to_nonexistent_device() {
+        let hub = ConnectionManager::new();
+        let result = hub.send_to_device("ghost", "{}".into()).await;
+        assert!(result.is_err());
+        match result.unwrap_err() {
+            SendError::DeviceNotFound => {} // expected
+            e => panic!("Expected DeviceNotFound, got {:?}", e),
+        }
+    }
+
+    #[tokio::test]
+    async fn test_send_to_nonexistent_app() {
+        let hub = ConnectionManager::new();
+        let result = hub.send_to_app("ghost", "{}".into()).await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn test_unregister_app_cleans_subscriptions() {
+        let hub = ConnectionManager::new();
+
+        let (tx1, _rx1) = mpsc::unbounded_channel();
+        let (tx2, _rx2) = mpsc::unbounded_channel();
+        hub.register_app("app-1".into(), tx1).await;
+        hub.register_app("app-2".into(), tx2).await;
+
+        hub.subscribe_device("app-1", "dev-1").await;
+        hub.subscribe_device("app-2", "dev-1").await;
+        assert_eq!(hub.subscriber_count("dev-1").await, 2);
+
+        // 注销 app-1，订阅应只剩 app-2
+        hub.unregister_app("app-1").await;
+        assert_eq!(hub.subscriber_count("dev-1").await, 1);
+
+        // app-2 的 sender 应还存在
+        assert_eq!(hub.app_count().await, 1);
+    }
+
+    #[tokio::test]
+    async fn test_multiple_devices() {
+        let hub = ConnectionManager::new();
+
+        let (tx1, _rx1) = mpsc::unbounded_channel();
+        let (tx2, _rx2) = mpsc::unbounded_channel();
+        hub.register_device("dev-1".into(), tx1).await;
+        hub.register_device("dev-2".into(), tx2).await;
+
+        assert_eq!(hub.device_count().await, 2);
+        assert!(hub.is_device_online("dev-1").await);
+        assert!(hub.is_device_online("dev-2").await);
+
+        hub.unregister_device("dev-1").await;
+        assert_eq!(hub.device_count().await, 1);
+        assert!(!hub.is_device_online("dev-1").await);
+        assert!(hub.is_device_online("dev-2").await);
+    }
+
+    #[tokio::test]
+    async fn test_channel_closed_on_send() {
+        let hub = ConnectionManager::new();
+
+        let (tx, rx) = mpsc::unbounded_channel::<String>();
+        hub.register_device("dev-1".into(), tx).await;
+
+        // 关闭接收端
+        drop(rx);
+
+        let result = hub.send_to_device("dev-1", "test".into()).await;
+        assert!(result.is_err());
+        match result.unwrap_err() {
+            SendError::ChannelClosed => {}
+            e => panic!("Expected ChannelClosed, got {:?}", e),
+        }
+    }
+}
