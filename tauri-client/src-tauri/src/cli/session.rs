@@ -72,14 +72,17 @@ impl CliManager {
     pub fn new() -> Self {
         let mut cli_configs = HashMap::new();
 
+        // Windows: 优先使用 .exe 文件 (避免 .cmd wrapper 的子进程问题)
+        #[cfg(target_os = "windows")]
+        let claude_exe = "claude.exe";
+        #[cfg(not(target_os = "windows"))]
+        let claude_exe = "claude";
+
         cli_configs.insert(
             "claude".into(),
             CliConfig {
                 name: "Claude Code".into(),
-                executable: "claude".into(),
-                // 参考 Claude Code Manager 最佳实践:
-                // --session-id 用于固定 session，方便 JSONL 文件追踪
-                // --dangerously-skip-permissions 跳过权限确认 (在 PTY 中无法交互确认)
+                executable: claude_exe.into(),
                 args: vec![
                     "--dangerously-skip-permissions".into(),
                 ],
