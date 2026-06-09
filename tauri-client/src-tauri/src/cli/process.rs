@@ -150,6 +150,19 @@ pub fn spawn_pty(
     cmd.env("TERM", "xterm-256color");
     cmd.env("COLORTERM", "truecolor");
 
+    // 清除 Claude Code 相关环境变量，防止嵌套 session / 继承父进程状态
+    // 参考: https://github.com/zjw49246/Claude-Code-Manager/blob/main/docs/pty-interactive-mode.md
+    let claude_vars: Vec<String> = std::env::vars()
+        .filter(|(k, _)| {
+            let upper = k.to_uppercase();
+            upper.contains("CLAUDE") || upper.contains("CLAUDECODE") || upper.contains("AI_AGENT")
+        })
+        .map(|(k, _)| k)
+        .collect();
+    for var in &claude_vars {
+        cmd.env_remove(var);
+    }
+
     let child = pair
         .slave
         .spawn_command(cmd)
