@@ -7,39 +7,51 @@ use tauri::{AppHandle, Emitter};
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use std::io::Read;
 
-/// ANSI 输出净化 (参考 oh-my-claudecode #346 + claudefix)
-/// - 移除闪烁/隐藏光标序列 (避免移动端渲染闪烁)
-/// - 替换宽 Unicode 装饰字符为 ASCII (避免移动端宽度计算错误)
-fn sanitize_ansi(text: &str) -> String {
-    let mut result = String::with_capacity(text.len());
+/// 渲染增强: Claude Code 工具调用高亮标记
+/// - Edit/Write: 文件操作加绿色前缀标记
+/// - 长消息: 添加折叠标记 [展开/收起]
+fn enhance_output(text: &str) -> String {
+    let mut result = String::with_capacity(text.len() + 200);
+    let lines: Vec<&str> = text.lines().collect();
 
-    // 移除 DECTCEM 光标隐藏/显示序列 (导致移动端闪烁)
-    let cleaned = text
-        .replace("\x1b[?25l", "")  // 隐藏光标
-        .replace("\x1b[?25h", ""); // 显示光标
+    // 检测 Claude Code 工具调用模式并添加视觉标记
+    let mut in_tool_output = false;
+    let mut line_count = 0;
 
-    // 替换 Unicode 装饰字符为 ASCII
-    for ch in cleaned.chars() {
-        match ch {
-            '─' | '━' | '─' => result.push('─'),
-            '│' | '┃' => result.push('│'),
-            '┌' | '┍' | '┎' | '┏' => result.push('+'),
-            '┐' | '┑' | '┒' | '┓' => result.push('+'),
-            '└' | '┕' | '┖' | '┗' => result.push('+'),
-            '┘' | '┙' | '┚' | '┛' => result.push('+'),
-            '├' | '┝' | '┞' | '┟' | '┠' | '┡' | '┢' | '┣' => result.push('|'),
-            '┤' | '┥' | '┦' | '┧' | '┨' | '┩' | '┪' | '┫' => result.push('|'),
-            '┬' | '┭' | '┮' | '┯' | '┰' | '┱' | '┲' | '┳' => result.push('-'),
-            '┴' | '┵' | '┶' | '┷' | '┸' | '┹' | '┺' | '┻' => result.push('-'),
-            '┼' | '┽' | '┾' | '┿' => result.push('+'),
-            '╭' | '╮' | '╯' | '╰' => result.push('+'),
-            '─' | '‼' => result.push('!'),
-            '▼' | '▲' | '◆' | '■' => result.push('*'),
-            _ => result.push(ch),
+    for line in &lines {
+        line_count += 1;
+
+        // Edit 工具: 文件修改
+        if line.contains("Edit") && (line.contains("modified") || line.contains("created") || line.contains("@@")) {
+            result.push_str("\x1b[1;32m"); // 绿色加粗
+            result.push_str(line);
+            result.push_str("\x1b[0m\n");
+            in_tool_output = true;
+        }
+        // Write 工具: 新文件
+        else if line.contains("Write") && (line.contains("created") || line.contains("wrote")) {
+            result.push_str("\x1b[1;36m"); // 青色加粗
+            result.push_str(line);
+            result.push_str("\x1b[0m\n");
+            in_tool_output = true;
+        }
+        // Bash 工具: 命令执行
+        else if line.contains("Bash") && (line.contains("Running") || line.contains("Command")) {
+            result.push_str("\x1b[1;33m"); // 黄色加粗
+            result.push_str(line);
+            result.push_str("\x1b[0m\n");
+        }
+        // 长输出折叠标记 (超过 50 行连续无标记输出)
+        else {
+            if line_count > 50 && !in_tool_output {
+                if line_count == 51 {
+                    result.push_str("\x1b[2;37m─── 长输出 (继续滚动查看) ───\x1b[0m\n");
+                }
+            }
+            result.push_str(line);
+            result.push('\n');
         }
     }
-
-    // 周期性清除滚动缓冲避免内存膨胀 (每 ~10KB 输出)
     result
 }
 
@@ -130,7 +142,7 @@ pub async fn create_session(
                     let b64 = engine.encode(&buf[..n]);
                     let _ = app_read.emit(&format!("pty:data:{}", sess_id), &b64);
                     let raw_text = String::from_utf8_lossy(&buf[..n]).to_string();
-                    let text = sanitize_ansi(&raw_text);
+                    let text = enhance_output(&raw_text);
                     let _ = bcast.send((sess_id.clone(), text));
                     if let Ok(mut b) = out_buf_thread.lock() {
                         b.extend_from_slice(&buf[..n]);
