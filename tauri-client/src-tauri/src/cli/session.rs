@@ -55,8 +55,9 @@ struct CliSession {
     _reader_handle: tokio::task::JoinHandle<()>,
     info: SessionInfo,
     output_tx: broadcast::Sender<String>,
-    /// 输出缓冲区，供 polling 读取
     output_buffer: Arc<Mutex<Vec<u8>>>,
+    /// 必须保持 PTY master 存活 (drop 会关闭 PTY)
+    _master: Option<Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>>,
 }
 
 /// CLI 会话管理器
@@ -226,6 +227,7 @@ impl CliManager {
             info: info.clone(),
             output_tx,
             output_buffer: out_buf,
+            _master: None,
         };
 
         self.sessions.write().await.insert(session_id.clone(), session);
@@ -353,6 +355,7 @@ impl CliManager {
             info: info.clone(),
             output_tx,
             output_buffer: out_buf,
+            _master: None,
         };
 
         self.sessions.write().await.insert(session_id.clone(), session);
@@ -439,6 +442,7 @@ impl CliManager {
         session_id: &str,
         writer: Box<dyn std::io::Write + Send>,
         child: std::sync::Arc<std::sync::Mutex<Box<dyn portable_pty::Child + Send + Sync>>>,
+        master: Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>,
         work_dir: &std::path::Path,
         cli_type: &str,
     ) {
@@ -459,6 +463,7 @@ impl CliManager {
             info,
             output_tx,
             output_buffer: Arc::new(Mutex::new(Vec::new())),
+            _master: Some(master),
         };
         self.sessions.write().await.insert(session_id.to_string(), session);
     }

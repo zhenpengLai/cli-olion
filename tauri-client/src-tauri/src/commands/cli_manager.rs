@@ -67,6 +67,7 @@ pub async fn create_session(
         .map_err(|e| format!("reader: {}", e))?;
     let writer = pair.master.take_writer()
         .map_err(|e| format!("writer: {}", e))?;
+    let master = std::sync::Arc::new(std::sync::Mutex::new(pair.master));
 
     let emit_id = session_id.clone();
     let app_read = app.clone();
@@ -92,11 +93,12 @@ pub async fn create_session(
     // 用 Arc 保持 child 存活
     let child = std::sync::Arc::new(std::sync::Mutex::new(child));
 
-    // 存储 session 信息用于输入/终止
+    // 存储 session (master 必须保持存活, 否则 PTY 关闭)
     state.manager.register_session(
         &session_id,
         writer,
         child.clone(),
+        master,
         &work_dir,
         &cli_type,
     ).await;
