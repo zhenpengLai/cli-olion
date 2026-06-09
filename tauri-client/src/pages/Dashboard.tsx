@@ -10,7 +10,7 @@ import "./Dashboard.css";
 
 interface CliConfig { name: string; executable: string; args: string[]; }
 interface SessionInfo { id: string; name: string; cli_type: string; status: string; working_dir: string; created_at: string; exit_code: number | null; }
-interface DirSession { id: string; modified: string; }
+interface DirSession { id: string; modified: string; summary: string; }
 interface PermMode { id: string; label: string; description: string; args: string[]; }
 
 const CLI_LABELS: Record<string, string> = { claude: "Claude Code", codex: "Codex CLI", gemini: "Gemini CLI", shell: "Local Shell" };
@@ -40,6 +40,9 @@ export default function Dashboard() {
   const [dirSessions, setDirSessions] = useState<DirSession[]>([]);
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameName, setRenameName] = useState("");
+  const [showHistory, setShowHistory] = useState(false);
+  const [histDirSessions, setHistDirSessions] = useState<DirSession[]>([]);
+  const [histDir, setHistDir] = useState("");
 
   // Term refs
   const termRef = useRef<Terminal | null>(null);
@@ -152,6 +155,39 @@ export default function Dashboard() {
             </div>
           )})}
         </nav>
+
+        {/* 历史会话折叠面板 */}
+        <div className="hist-panel">
+          <button className="hist-toggle" onClick={()=>{
+            setShowHistory(!showHistory);
+            if (!showHistory && workingDir) {
+              setHistDir(workingDir);
+              invoke<DirSession[]>("list_directory_sessions",{directory:workingDir}).then(setHistDirSessions).catch(()=>{});
+            }
+          }}>
+            📂 历史会话 {histDirSessions.length>0 ? `(${histDirSessions.length})` : ''}
+            <span className={`hist-arrow ${showHistory?"open":""}`}>▸</span>
+          </button>
+          {showHistory && (
+            <div className="hist-list">
+              <div className="hist-dir-row">
+                <input value={histDir} onChange={e=>setHistDir(e.target.value)} placeholder="目录路径" className="hist-dir-inp" />
+                <button onClick={()=>{invoke<DirSession[]>("list_directory_sessions",{directory:histDir}).then(setHistDirSessions).catch(()=>{});}} className="hist-refresh">🔄</button>
+              </div>
+              {histDirSessions.length===0 && <div className="hist-empty">无历史记录</div>}
+              {histDirSessions.map(ds=>(
+                <div key={ds.id} className="hist-item" onClick={async()=>{
+                  const sid = await invoke<string>("create_session",{cliType:"claude",workingDir:histDir,cols:80,rows:24,extraArgs:["--resume",ds.id],sessionName:`Resume ${ds.id.slice(0,8)}`});
+                  await refresh();
+                  setActiveId(sid);
+                }}>
+                  <span className="hist-time">{ds.modified}</span>
+                  <span className="hist-summary">{ds.summary||ds.id.slice(0,16)}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div className="side-bot">
           {hasRemote ? (

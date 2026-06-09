@@ -21,6 +21,7 @@ use tokio::sync::{broadcast, mpsc, RwLock};
 pub struct DirectorySession {
     pub id: String,
     pub modified: String,
+    pub summary: String,
 }
 
 /// CLI 配置模板
@@ -510,35 +511,79 @@ impl CliManager {
     /// 列出指定目录下的 Claude Code 历史会话
     pub async fn list_directory_sessions(&self, dir: &str) -> Vec<DirectorySession> {
         let mut results = Vec::new();
-        // Claude Code stores sessions at ~/.claude/projects/{hash}/
         let home = dirs_next::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
-        let dir_path = std::path::Path::new(dir);
-        let project_hash = dir_path.to_string_lossy().replace([':', '/', '\\'], "-").replace("--", "-");
-        let sessions_dir = home.join(".claude").join("projects").join(&project_hash);
+        let sessions_base = home.join(".claude").join("projects");
 
-        if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.extension().map_or(false, |e| e == "jsonl") {
-                    if let Some(stem) = path.file_stem() {
-                        let sid = stem.to_string_lossy().to_string();
-                        let modified = path.metadata().ok()
-                            .and_then(|m| m.modified().ok())
-                            .map(|t| {
-                                let d = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-                                chrono::DateTime::from_timestamp(d.as_secs() as i64, 0)
-                                    .unwrap_or_default()
-                                    .format("%Y-%m-%d %H:%M")
-                                    .to_string()
-                            })
-                            .unwrap_or_default();
-                        results.push(DirectorySession { id: sid, modified });
+        // Claude Code 编码路径: 字母数字保留, 其他全部替换为 -
+        let encoded: String = dir
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '-' })
+            .collect();
+        // 合并连续 -
+        let encoded: String = encoded
+            .chars()
+            .fold(String::new(), |mut acc, c| {
+                if c == '-' && acc.ends_with('-') { acc } else { acc.push(c); acc }
+            });
+
+        tracing::info!("Looking for sessions in: {}/{}", sessions_base.display(), encoded);
+
+        // 尝试多种编码
+        for candidate in [
+            encoded.clone(),
+            format!("-{}", encoded),
+            dir.to_string().replace([':', '/', '\\'], "-"),
+        ] {
+            let sessions_dir = sessions_base.join(&candidate);
+            if sessions_dir.exists() {
+                if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        if path.extension().map_or(false, |e| e == "jsonl") {
+                            if let Some(stem) = path.file_stem() {
+                                let sid = stem.to_string_lossy().to_string();
+                                let modified = path.metadata().ok()
+                                    .and_then(|m| m.modified().ok())
+                                    .map(|t| {
+                                        let d = t.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+                                        chrono::DateTime::from_timestamp(d.as_secs() as i64, 0)
+                                            .unwrap_or_default()
+                                            .format("%Y-%m-%d %H:%M")
+                                            .to_string()
+                                    })
+                                    .unwrap_or_default();
+                                // 解析 JSONL 第一行获取摘要
+                                let summary = std::fs::read_to_string(&path).ok()
+                                    .and_then(|content| {
+                                        content.lines().next()
+                                            .and_then(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+                                            .and_then(|v| v.get("message").cloned())
+                                            .map(|msg| {
+                                                let role = msg.get("role").and_then(|r| r.as_str()).unwrap_or("");
+                                                let text = msg.get("content").map(|c| {
+                                                    if let Some(arr) = c.as_array() {
+                                                        arr.iter()
+                                                            .filter_map(|item| item.get("text").and_then(|t| t.as_str()))
+                                                            .collect::<Vec<_>>()
+                                                            .join(" ")
+                                                    } else { c.as_str().unwrap_or("").to_string() }
+                                                }).unwrap_or_default();
+                                                let preview = if text.len() > 60 { format!("{}...", &text[..60]) } else { text };
+                                                format!("[{}] {}", role, preview)
+                                            })
+                                    })
+                                    .unwrap_or_default();
+                                results.push(DirectorySession { id: sid, modified, summary });
+                            }
+                        }
                     }
                 }
+                break; // 找到匹配的目录就停止尝试
             }
         }
+
         results.sort_by(|a, b| b.modified.cmp(&a.modified));
-        results.truncate(20);
+        results.truncate(50);
         results
     }
 

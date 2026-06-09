@@ -79,3 +79,19 @@
 .sess-remove { width:22px; height:22px; background:transparent; border:none; color:#666; font-size:14px; cursor:pointer; border-radius:4px; flex-shrink:0; opacity:0; display:flex;align-items:center;justify-content:center; }
 .sess-item:hover .sess-remove { opacity:1; }
 .sess-remove:hover { background:rgba(255,71,87,.15); color:var(--danger); }
+
+/* History panel */
+.hist-panel { border-top: 1px solid rgba(255,255,255,.05); }
+.hist-toggle { width:100%; padding:10px 16px; background:transparent; border:none; color:var(--text-secondary); font-size:12px; cursor:pointer; display:flex; align-items:center; gap:6px; }
+.hist-toggle:hover { color:var(--accent); }
+.hist-arrow { margin-left:auto; font-size:10px; transition:transform .15s; }
+.hist-arrow.open { transform:rotate(90deg); }
+.hist-list { padding:0 12px 8px; max-height:200px; overflow-y:auto; }
+.hist-dir-row { display:flex; gap:4px; margin-bottom:6px; }
+.hist-dir-inp { flex:1; padding:6px 8px; background:var(--bg-primary); border:1px solid var(--border); border-radius:4px; color:var(--text-primary); font-size:11px; }
+.hist-refresh { padding:6px 10px; background:var(--bg-primary); border:1px solid var(--border); border-radius:4px; cursor:pointer; font-size:12px; }
+.hist-empty { color:var(--text-secondary); font-size:11px; padding:8px; text-align:center; }
+.hist-item { padding:6px 10px; border-radius:4px; cursor:pointer; display:flex; flex-direction:column; gap:2px; margin-bottom:4px; }
+.hist-item:hover { background:rgba(0,212,170,.08); }
+.hist-time { font-size:10px; color:var(--text-secondary); }
+.hist-summary { font-size:11px; color:var(--text-primary); overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
