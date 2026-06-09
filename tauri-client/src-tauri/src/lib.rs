@@ -53,6 +53,7 @@ pub fn run() {
             commands::cli_manager::create_session,
             commands::cli_manager::send_input,
             commands::cli_manager::kill_session,
+            commands::cli_manager::remove_session,
             commands::cli_manager::list_sessions,
             commands::cli_manager::get_cli_configs,
             commands::cli_manager::resize_session,

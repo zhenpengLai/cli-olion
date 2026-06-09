@@ -93,6 +93,8 @@ export default function Dashboard() {
   };
 
   const handleKill = async (sid:string) => { try { await invoke("kill_session",{sessionId:sid}); await refresh(); if(activeId===sid) setActiveId(null); } catch {} };
+  const handleRemove = async (sid:string) => { try { await invoke("remove_session",{sessionId:sid}); await refresh(); if(activeId===sid) setActiveId(null); } catch {} };
+  const handleReconnect = async (s:SessionInfo) => { setSelectedCli(s.cli_type); setWorkingDir(s.working_dir); setShowCreate(true); };
   const handleRename = async (sid:string) => { try { await invoke("rename_session",{sessionId:sid,newName:renameName}); setRenameId(null); await refresh(); } catch {} };
 
   const handleLogin = async () => {
@@ -124,10 +126,12 @@ export default function Dashboard() {
 
         <nav className="sess-list">
           {sessions.length===0 && <div className="empty">暂无会话</div>}
-          {sessions.map(s=>(
+          {sessions.map(s=>{
+            const isExited = s.status==="exited"||s.status==="killed";
+            return (
             <div key={s.id} className={`sess-item ${s.id===activeId?"active":""} ${s.status}`}
-              onClick={()=>setActiveId(s.id)}>
-              <span className="sess-icon">{CLI_ICONS[s.cli_type]||"❓"}</span>
+              onClick={()=> isExited ? handleReconnect(s) : setActiveId(s.id)}>
+              <span className="sess-icon">{isExited?"⏹":CLI_ICONS[s.cli_type]||"❓"}</span>
               <div className="sess-body">
                 {renameId===s.id ? (
                   <input className="rename-inp" value={renameName} onChange={e=>setRenameName(e.target.value)}
@@ -138,11 +142,15 @@ export default function Dashboard() {
                     {s.name||CLI_LABELS[s.cli_type]||s.cli_type}
                   </span>
                 )}
-                <span className="sess-path">{s.working_dir.split("\\").pop()||s.working_dir}</span>
+                <span className="sess-path">{isExited ? "已断开 — 点击重连" : s.working_dir.split("\\").pop()||s.working_dir}</span>
               </div>
-              <button className="sess-kill" onClick={e=>{e.stopPropagation();handleKill(s.id);}}>⏻</button>
+              {isExited ? (
+                <button className="sess-remove" onClick={e=>{e.stopPropagation();handleRemove(s.id);}} title="移除">✕</button>
+              ) : (
+                <button className="sess-kill" onClick={e=>{e.stopPropagation();handleKill(s.id);}}>⏻</button>
+              )}
             </div>
-          ))}
+          )})}
         </nav>
 
         <div className="side-bot">
