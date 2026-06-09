@@ -38,6 +38,7 @@ export default function DeviceControl() {
     const ws = new WebSocket(serverUrl.replace("https://","wss://").replace("http://","ws://")+`/ws/app?token=${token}`);
     wsRef.current = ws;
     ws.onopen = () => { send({type:"subscribe",device_id:deviceId}); sendCmd("session/list"); };
+    ws.onclose = () => { wsConnected.current = false; };
     ws.onmessage = (e) => {
       try {
         const m = JSON.parse(e.data);
