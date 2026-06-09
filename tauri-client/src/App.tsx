@@ -9,7 +9,7 @@ function App() {
     <HashRouter>
       <div className="app">
         <Routes>
-          <Route path="/" element={<Navigate to="/login" replace />} />
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="/login" element={<Login />} />
           <Route path="/dashboard" element={<Dashboard />} />
           <Route path="/session/:id" element={<SessionTerminal />} />
