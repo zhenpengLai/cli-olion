@@ -3,4 +3,14 @@ resolver = "2"
 members = [
     "shared",
     "server",
+    "tauri-client/src-tauri",
 ]
+
+# Tauri 桌面需要特定的 resolver 和 profile 配置
+[workspace.package]
+edition = "2021"
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

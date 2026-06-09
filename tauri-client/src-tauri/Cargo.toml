@@ -1,0 +1,30 @@
+[package]
+name = "tauri-client"
+version = "0.1.0"
+edition = "2021"
+description = "多CLI远程管理系统 - 被控端 (Tauri 桌面)"
+
+[lib]
+name = "tauri_client"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-websocket = "2"
+tauri-plugin-store = "2"
+shared = { path = "../../shared" }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+directories = "5"
+uuid = { version = "1", features = ["v4"] }
+portable-pty = "0.8"
+tracing = "0.1"
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
