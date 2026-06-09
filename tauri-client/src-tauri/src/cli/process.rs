@@ -260,33 +260,53 @@ pub fn spawn_pty(
 }
 
 /// 从 .cmd/.bat 文件中提取实际的可执行命令
-/// npm wrapper 格式: @echo off\nnode "path\to\cli.js" %*\n
+/// 处理 npm/corepack wrapper 的复杂格式:
+///   setlocal, set DP0=..., goto, label, node ... %*
 #[cfg(target_os = "windows")]
 fn extract_exe_from_cmd(script: &str) -> Option<String> {
+    let mut found_node_cmd: Option<String> = None;
+
     for line in script.lines() {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("@echo off") { continue; }
+        if trimmed.is_empty() { continue; }
         // 去掉 @ 前缀
         let content = trimmed.strip_prefix('@').unwrap_or(trimmed);
-        // 跳过 setlocal / endlocal / set 等环境设置
         let lower = content.to_lowercase();
-        if lower.starts_with("setlocal") || lower.starts_with("endlocal")
+
+        // 跳过: echo, rem, 标签(:xxx), setlocal, endlocal, set, goto, exit, cd, pushd, popd
+        if lower.starts_with("echo ") || lower.starts_with("echo.") || lower.starts_with("rem ")
+            || content.starts_with(':')
+            || lower.starts_with("setlocal") || lower.starts_with("endlocal")
             || lower.starts_with("set ") || lower.starts_with("goto ")
-            || lower.starts_with("exit ") || lower.starts_with("call ")
-            || lower.starts_with("start ") || lower == "pause" {
+            || lower.starts_with("exit ") || lower.starts_with("cd ")
+            || lower.starts_with("pushd ") || lower.starts_with("popd ")
+            || lower.starts_with("call ") || lower.starts_with("start ")
+            || lower == "pause" {
             continue;
         }
-        // 找到真正的可执行命令 (node / python / .exe / .js)
+
+        // 找到真正的可执行命令
         let exe = content
-            .replace(" %*", "")
-            .replace("%*", "")
+            .replacen(" %*", "", 1)
+            .replacen("%*", "", 1)
             .trim()
             .to_string();
+
         if !exe.is_empty() {
-            return Some(exe);
+            // 如果找到 node/python 等解释器命令，直接返回
+            let exe_lower = exe.to_lowercase();
+            if exe_lower.starts_with("node ") || exe_lower.starts_with("node.exe ")
+                || exe_lower.starts_with("\"node") || exe_lower.contains(".exe")
+                || exe_lower.ends_with(".js") {
+                return Some(exe);
+            }
+            // 保存最后一个候选命令
+            found_node_cmd = Some(exe);
         }
     }
-    None
+
+    // 返回找到的最后一个命令（通常是实际执行行）
+    found_node_cmd
 }
 
 #[cfg(test)]
