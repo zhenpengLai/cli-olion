@@ -417,17 +417,15 @@ impl CliManager {
         self.sessions.read().await.len()
     }
 
-    /// 读取会话缓冲的输出并清空 (polling 方式)
+    /// 读取会话缓冲输出 (不清理, 支持多次读取)
     pub async fn read_output(&self, session_id: &str) -> Result<Vec<u8>> {
         let sessions = self.sessions.read().await;
         let session = sessions
             .get(session_id)
             .with_context(|| format!("Session not found: {}", session_id))?;
 
-        let mut buf = session.output_buffer.lock().unwrap();
-        let data = buf.clone();
-        buf.clear();
-        Ok(data)
+        let buf = session.output_buffer.lock().unwrap();
+        Ok(buf.clone())
     }
 
     /// 调试: 查看缓冲区大小

@@ -223,8 +223,14 @@ async fn handle_session_output(cli_manager: &CliManager, request: &JsonRpcReques
         None => return JsonRpcResponse::failure(request.id, JsonRpcError::invalid_params("Missing session_id")),
     };
     match cli_manager.read_output(session_id).await {
-        Ok(data) => JsonRpcResponse::success(request.id, json!(base64_encode(&data))),
-        Err(_) => JsonRpcResponse::failure(request.id, JsonRpcError::session_not_found(session_id)),
+        Ok(data) => {
+            tracing::info!("session/output {} returned {} bytes", session_id, data.len());
+            JsonRpcResponse::success(request.id, json!(base64_encode(&data)))
+        }
+        Err(e) => {
+            tracing::warn!("session/output {} failed: {:?}", session_id, e);
+            JsonRpcResponse::failure(request.id, JsonRpcError::session_not_found(session_id))
+        }
     }
 }
 
