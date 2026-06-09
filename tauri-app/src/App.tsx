@@ -14,7 +14,7 @@ function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/devices" element={<DeviceList />} />
           <Route path="/bind" element={<DeviceBinding />} />
-          <Route path="/terminal/:deviceId/:sessionId" element={<RemoteTerminal />} />
+          <Route path="/terminal/:deviceId" element={<RemoteTerminal />} />
         </Routes>
       </div>
     </HashRouter>

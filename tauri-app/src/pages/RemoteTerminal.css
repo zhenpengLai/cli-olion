@@ -1,34 +1,18 @@
-.remote-terminal-page {
-  height: 100vh; height: 100dvh;
-  display: flex; flex-direction: column; background: var(--bg-terminal);
-}
-.rt-header {
-  display: flex; align-items: center; gap: 12px;
-  padding: 10px 12px; background: var(--bg-secondary);
-  border-bottom: 1px solid var(--border); flex-shrink: 0;
-}
-.btn-back {
-  padding: 6px 10px; background: transparent; color: var(--text-secondary);
-  border: 1px solid var(--border); border-radius: 4px; font-size: 13px; cursor: pointer;
-}
-.rt-title { font-weight: 500; font-size: 14px; flex: 1; }
-.rt-status { font-size: 12px; color: var(--warning); }
-.rt-status.connected { color: var(--accent); }
-.rt-body { flex: 1; overflow: hidden; padding: 4px; }
-.rt-body .xterm { height: 100%; }
-.rt-input-bar {
-  display: flex; gap: 8px; padding: 10px 12px;
-  background: var(--bg-secondary); border-top: 1px solid var(--border);
-  /* 虚拟键盘适配 */
-  padding-bottom: max(10px, env(safe-area-inset-bottom, 10px));
-}
-.rt-input {
-  flex: 1; padding: 10px 12px;
-  background: var(--bg-primary); border: 1px solid var(--border);
-  border-radius: 8px; color: var(--text-primary); font-size: 16px;
-}
-.rt-input:focus { outline: none; border-color: var(--accent); }
-.rt-send-btn {
-  padding: 10px 20px; background: var(--accent); color: var(--bg-primary);
-  border: none; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer;
-}
+.remote-terminal-page { height:100vh; height:100dvh; display:flex; flex-direction:column; background:var(--bg-terminal); }
+.rt-header { display:flex; align-items:center; gap:8px; padding:8px 10px; background:var(--bg-secondary); border-bottom:1px solid var(--border); flex-shrink:0; }
+.btn-back,.btn-create-sm { padding:6px 10px; background:transparent; border:1px solid var(--border); border-radius:4px; color:var(--text-secondary); font-size:16px; cursor:pointer; }
+.rt-title { flex:1; font-size:12px; color:var(--accent); font-family:monospace; }
+.rt-create-panel { display:flex; gap:6px; padding:8px 10px; background:var(--bg-secondary); border-bottom:1px solid var(--border); }
+.rt-create-panel select,.rt-create-panel input { flex:1; padding:8px; background:var(--bg-primary); border:1px solid var(--border); border-radius:6px; color:var(--text-primary); font-size:13px; min-width:0; }
+.btn-create-action { padding:8px 16px; background:var(--accent); color:#000; border:none; border-radius:6px; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; }
+
+.rt-tabs { display:flex; gap:2px; padding:4px 8px; background:var(--bg-secondary); overflow-x:auto; flex-shrink:0; }
+.rt-tab { display:flex; align-items:center; gap:4px; padding:6px 10px; background:transparent; border:1px solid var(--border); border-radius:6px 6px 0 0; color:var(--text-secondary); font-size:12px; cursor:pointer; white-space:nowrap; }
+.rt-tab.active { background:var(--bg-terminal); border-bottom-color:var(--bg-terminal); color:var(--accent); }
+.rt-tab.status_exited,.rt-tab.status_killed { opacity:.5; }
+
+.rt-body { flex:1; overflow:hidden; padding:2px; }
+.rt-body .xterm { height:100%; }
+.rt-input-bar { display:flex; gap:8px; padding:10px; background:var(--bg-secondary); border-top:1px solid var(--border); padding-bottom:max(10px, env(safe-area-inset-bottom, 10px)); }
+.rt-input { flex:1; padding:10px 12px; background:var(--bg-primary); border:1px solid var(--border); border-radius:8px; color:var(--text-primary); font-size:16px; }
+.rt-send-btn { padding:10px 20px; background:var(--accent); color:#000; border:none; border-radius:8px; font-size:14px; font-weight:600; cursor:pointer; }
