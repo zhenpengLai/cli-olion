@@ -1,0 +1,8 @@
+//! HTTP REST API 模块
+//!
+//! 拆分文件：
+//! - `auth.rs` — 用户注册/登录
+//! - `device.rs` — 设备绑定/列表
+
+pub mod auth;
+pub mod device;
