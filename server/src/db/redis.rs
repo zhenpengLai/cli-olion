@@ -30,28 +30,9 @@ pub async fn health_check(conn: &MultiplexedConnection) -> Result<()> {
 
 /// Redis Key 工具函数
 pub mod keys {
-    /// 设备 WebSocket 发送端通道 key
-    /// 格式: device:{device_id}:ws_sender
-    pub fn device_ws_sender(device_id: &str) -> String {
-        format!("device:{}:ws_sender", device_id)
-    }
-
-    /// 用户绑定的设备列表 key
-    /// 格式: user:{user_id}:devices
-    pub fn user_devices(user_id: &str) -> String {
-        format!("user:{}:devices", user_id)
-    }
-
     /// 待处理请求上下文 key
-    /// 格式: pending_request:{request_id}
     pub fn pending_request(request_id: &str) -> String {
         format!("pending_request:{}", request_id)
-    }
-
-    /// 已处理请求集合 key（防重放）
-    /// 格式: processed_requests:{user_id}
-    pub fn processed_requests(user_id: &str) -> String {
-        format!("processed_requests:{}", user_id)
     }
 }
 
@@ -62,33 +43,16 @@ mod tests {
     #[test]
     fn test_key_formats() {
         assert_eq!(
-            keys::device_ws_sender("dev-1"),
-            "device:dev-1:ws_sender"
-        );
-        assert_eq!(
-            keys::user_devices("550e8400-e29b-41d4-a716-446655440000"),
-            "user:550e8400-e29b-41d4-a716-446655440000:devices"
-        );
-        assert_eq!(
             keys::pending_request("req-abc"),
             "pending_request:req-abc"
-        );
-        assert_eq!(
-            keys::processed_requests("user-1"),
-            "processed_requests:user-1"
         );
     }
 
     #[test]
     fn test_key_no_collision() {
-        // 确保不同 key 前缀不会碰撞
-        let device_key = keys::device_ws_sender("same-id");
-        let pending_key = keys::pending_request("same-id");
-        let processed_key = keys::processed_requests("same-id");
-
-        assert_ne!(device_key, pending_key);
-        assert_ne!(pending_key, processed_key);
-        assert_ne!(device_key, processed_key);
+        let key1 = keys::pending_request("id-1");
+        let key2 = keys::pending_request("id-2");
+        assert_ne!(key1, key2);
     }
 
     #[tokio::test]

@@ -5,7 +5,6 @@
 mod api;
 mod config;
 mod db;
-mod error;
 mod models;
 mod relay;
 mod websocket;

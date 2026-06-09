@@ -144,45 +144,11 @@ pub async fn forward_response(
     Ok(())
 }
 
-/// 广播设备事件给所有订阅的 App
-pub async fn forward_event_to_subscribers(
-    hub: &ConnectionManager,
-    device_id: &str,
-    msg_json: &str,
-) {
-    hub.broadcast_to_device_subscribers(device_id, msg_json.to_string())
-        .await;
-}
-
-/// 向 App 发送设备离线通知
-pub async fn notify_device_offline(
-    hub: &ConnectionManager,
-    device_id: &str,
-) {
-    let msg = OuterMessage::event("device_offline", device_id, "设备已离线");
-    if let Ok(json) = msg.to_json() {
-        hub.broadcast_to_device_subscribers(device_id, json).await;
-    }
-}
-
-/// 向 App 发送设备在线通知
-pub async fn notify_device_online(
-    hub: &ConnectionManager,
-    device_id: &str,
-) {
-    let msg = OuterMessage::event("device_online", device_id, "设备已上线");
-    if let Ok(json) = msg.to_json() {
-        hub.broadcast_to_device_subscribers(device_id, json).await;
-    }
-}
-
 /// 转发错误类型
 #[derive(Debug)]
 pub enum ForwardError {
     /// 设备不在线
     DeviceOffline,
-    /// 设备已断开
-    DeviceDisconnected,
     /// 请求上下文未找到（可能已过期）
     RequestNotFound,
     /// 设备不属于该用户
@@ -199,7 +165,7 @@ impl ForwardError {
     /// 转换为对外传输的 JSON-RPC 错误
     pub fn to_rpc_error(&self, request_id: u64) -> OuterMessage {
         let rpc_resp = match self {
-            ForwardError::DeviceOffline | ForwardError::DeviceDisconnected => {
+            ForwardError::DeviceOffline => {
                 JsonRpcResponse::failure(
                     request_id,
                     shared::rpc::JsonRpcError::device_offline(""),
