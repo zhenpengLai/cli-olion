@@ -164,10 +164,12 @@ async fn handle_session_list(
         .map(|s| {
             json!({
                 "id": s.id,
+                "name": s.name,
                 "cli_type": s.cli_type,
                 "status": s.status,
                 "working_dir": s.working_dir,
                 "created_at": s.created_at,
+                "exit_code": s.exit_code,
             })
         })
         .collect();

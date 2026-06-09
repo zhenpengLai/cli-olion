@@ -11,10 +11,16 @@ import "./Dashboard.css";
 interface CliConfig { name: string; executable: string; args: string[]; }
 interface SessionInfo { id: string; name: string; cli_type: string; status: string; working_dir: string; created_at: string; exit_code: number | null; }
 function runtime(s: SessionInfo): string {
-  if (s.status==="exited"||s.status==="killed") return "已结束";
-  try { const ms = Date.now() - new Date(s.created_at).getTime();
-    const m = Math.floor(ms/60000); if (m<1) return "刚刚"; if (m<60) return `${m}分钟`;
-    const h = Math.floor(m/60); const rm = m%60; return `${h}h${rm}m`; } catch { return ""; } }
+  try { const start = new Date(s.created_at).getTime();
+    const end = (s.status==="exited"||s.status==="killed") ? Date.now() : Date.now();
+    const ms = end - start;
+    const m = Math.floor(ms/60000); if (m<1) return "刚刚";
+    if (m<60) return `${m}分钟`;
+    const h = Math.floor(m/60); return `${h}h${m%60}m`; } catch { return ""; } }
+function statusText(s: SessionInfo): string {
+  if (s.status==="running") return `● 运行中 · ${runtime(s)}`;
+  if (s.status==="exited"||s.status==="killed") return `○ ${runtime(s)}`;
+  return s.status; }
 interface DirSession { id: string; modified: string; summary: string; }
 interface PermMode { id: string; label: string; description: string; args: string[]; }
 
@@ -149,7 +155,7 @@ export default function Dashboard() {
                 ) : (
                   <span className="sess-name" onDoubleClick={e=>{e.stopPropagation();setRenameId(s.id);setRenameName(s.name);}}>{s.name||CLI_LABELS[s.cli_type]}</span>
                 )}
-                <span className="sess-path">{s.working_dir.split("\\").pop()} · {runtime(s)}</span>
+                <span className="sess-path">{s.working_dir.split("\\").pop()} · {statusText(s)}</span>
               </div>
               <button className="sess-kill" onClick={e=>{e.stopPropagation();handleKill(s.id);}}>⏻</button>
             </div>

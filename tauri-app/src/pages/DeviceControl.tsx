@@ -6,10 +6,12 @@ interface SessionInfo { id:string; name:string; cli_type:string; status:string; 
 interface DirSession { id:string; modified:string; summary:string; }
 
 function runtime(s: SessionInfo): string {
-  if (s.status==="exited"||s.status==="killed") return "已结束";
   try { const ms = Date.now() - new Date(s.created_at).getTime();
     const m = Math.floor(ms/60000); if (m<1) return "刚刚"; if (m<60) return `${m}分`;
     const h = Math.floor(m/60); return `${h}h${m%60}m`; } catch { return ""; } }
+function statusText(s: SessionInfo): string {
+  if (s.status==="running") return `● ${runtime(s)}`;
+  return `○ ${runtime(s)}`; }
 
 const CLI_ICONS: Record<string,string> = { claude:"🧠", codex:"💻", gemini:"💎", shell:"⬛" };
 
@@ -103,9 +105,9 @@ export default function DeviceControl() {
             <span>{CLI_ICONS[s.cli_type]||"?"}</span>
             <div className="dc-sess-info">
               <span className="dc-sess-name">{s.name||s.cli_type}</span>
-              <span className="dc-sess-dir">{s.working_dir.split("\\").pop()} · {runtime(s)}</span>
+              <span className="dc-sess-dir">{s.working_dir.split("\\").pop()}</span>
             </div>
-            <span className="dc-sess-status">{s.status==="running"?"● 运行中":"○ 已结束"}</span>
+            <span className="dc-sess-status">{statusText(s)}</span>
           </div>
         ))}
       </div>
