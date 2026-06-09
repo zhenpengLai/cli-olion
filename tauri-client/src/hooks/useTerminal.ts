@@ -46,16 +46,12 @@ export function useTerminal({ sessionId }: UseTerminalOptions) {
       term.write(text);
     };
 
-    // 3. 调用 create_session 并传入 channel
-    invoke("create_session", {
-      cliType: "shell", // placeholder, will be called from Dashboard
-      workingDir: ".",
-      cols: term.cols,
-      rows: term.rows,
-      extraArgs: [],
+    // 3. 连接到已有会话的输出 (会话由 Dashboard 创建)
+    invoke("connect_output", {
+      sessionId,
       onOutput: channel,
     }).catch((e) => {
-      term.writeln("\x1b[31m创建会话失败: " + e + "\x1b[0m");
+      term.writeln("\x1b[31m连接输出失败: " + e + "\x1b[0m");
     });
 
     // 4. 用户输入 → Rust 后端
