@@ -5,7 +5,7 @@ import "./Login.css";
 
 export default function Login() {
   const [form, setForm] = useState({
-    serverUrl: "https://your-server.com",
+    serverUrl: "http://localhost:3000",
     username: "",
     password: "",
   });

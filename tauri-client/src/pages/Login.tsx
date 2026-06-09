@@ -10,7 +10,7 @@ interface LoginState {
 
 export default function Login() {
   const [form, setForm] = useState<LoginState>({
-    serverUrl: "https://localhost:3000",
+    serverUrl: "http://localhost:3000",
     username: "",
     password: "",
   });
