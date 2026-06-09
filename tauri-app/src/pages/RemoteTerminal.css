@@ -11,8 +11,8 @@
 .rt-tab.active { background:var(--bg-terminal); border-bottom-color:var(--bg-terminal); color:var(--accent); }
 .rt-tab.status_exited,.rt-tab.status_killed { opacity:.5; }
 
-.rt-body { flex:1; overflow:hidden; padding:2px; }
-.rt-body .xterm { height:100%; }
+.rt-body { flex:1; overflow:auto; padding:2px; }
+.rt-body .xterm { height:100%; min-width:100%; }
 .rt-input-bar { display:flex; gap:8px; padding:10px; background:var(--bg-secondary); border-top:1px solid var(--border); padding-bottom:max(10px, env(safe-area-inset-bottom, 10px)); }
 .rt-input { flex:1; padding:10px 12px; background:var(--bg-primary); border:1px solid var(--border); border-radius:8px; color:var(--text-primary); font-size:16px; }
 .rt-send-btn { padding:10px 20px; background:var(--accent); color:#000; border:none; border-radius:8px; font-size:14px; font-weight:600; cursor:pointer; }

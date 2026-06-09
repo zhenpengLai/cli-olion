@@ -28,6 +28,10 @@ pub async fn create_session(
         std::path::PathBuf::from(&working_dir)
     };
 
+    // Claude Code TUI 需要宽终端避免窄屏渲染错乱
+    let term_cols: u16 = if cli_type == "claude" { 120 } else { cols };
+    let term_rows: u16 = if cli_type == "claude" { 40 } else { rows };
+
     let session_id = uuid::Uuid::new_v4().to_string();
     let name = session_name.unwrap_or_else(|| config.name.clone());
     let mut all_args: Vec<String> = config.args.clone();
@@ -38,7 +42,7 @@ pub async fn create_session(
     // ===== Klaudio Panels PTY 方式 =====
     let pty_system = native_pty_system();
     let pair = pty_system
-        .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+        .openpty(PtySize { rows: term_rows, cols: term_cols, pixel_width: 0, pixel_height: 0 })
         .map_err(|e| format!("openpty: {}", e))?;
 
     #[cfg(target_os = "windows")]

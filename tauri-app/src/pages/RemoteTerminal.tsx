@@ -43,10 +43,12 @@ export default function RemoteTerminal() {
     if (el.querySelector(".xterm")) return;
 
     const term = new Terminal({
-      cursorBlink:true, fontSize:14, fontFamily:'Menlo,monospace',
+      cursorBlink:true, fontSize:12, fontFamily:'Menlo,monospace',
       theme:{background:"#0f0f23",foreground:"#e0e0e0",cursor:"#00d4aa"},
-      scrollback:5000, convertEol:true, rows:24, cols:80,
+      scrollback:10000, convertEol:true,
+      allowProposedApi: true,
     });
+    term.options.fontSize = 12;
     const fit = new FitAddon(); term.loadAddon(fit);
     term.open(el); fit.fit();
 
