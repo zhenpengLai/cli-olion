@@ -15,6 +15,7 @@ use tokio::sync::mpsc;
 use crate::api::auth::Claims;
 use crate::AppState;
 
+
 /// WebSocket 连接查询参数
 #[derive(Debug, Deserialize)]
 pub struct DeviceConnectParams {
@@ -58,30 +59,17 @@ async fn handle_device_socket(
     );
 
     // 2. 验证 device_id 是否属于该用户
-    let user_id = match uuid::Uuid::parse_str(&claims.sub) {
-        Ok(id) => id,
-        Err(e) => {
-            tracing::warn!("Invalid user_id in JWT: {}", e);
-            return;
-        }
-    };
+    let user_id = &claims.sub;
 
     match crate::models::device::belongs_to_user(&state.db_pool, &device_id, user_id).await {
         Ok(true) => {}
         Ok(false) => {
-            tracing::warn!(
-                "Device {} does not belong to user {} — auto-registering",
-                device_id,
-                claims.username
-            );
+            tracing::warn!("Device {} does not belong to user {} — auto-registering", device_id, claims.username);
             if let Err(e) = crate::models::device::upsert_device(
-                &state.db_pool,
-                &device_id,
+                &state.db_pool, &device_id,
                 &format!("Device-{}", &device_id[..device_id.len().min(8)]),
                 Some(user_id),
-            )
-            .await
-            {
+            ).await {
                 tracing::error!("Failed to auto-register device: {}", e);
             }
         }
@@ -171,12 +159,8 @@ async fn handle_device_socket(
                                     }
                                 }
                                 Ok(shared::protocol::OuterMessage::Response { request_id, payload: _payload }) => {
-                                    // 通过 forwarder 将响应回传给发起请求的 App
                                     if let Err(e) = crate::relay::forwarder::forward_response(
-                                        &hub_recv,
-                                        &state_recv.redis_conn,
-                                        &request_id,
-                                        &text_str,
+                                        &hub_recv, &state_recv.pending_requests, &request_id, &text_str,
                                     ).await {
                                         tracing::warn!(
                                             "Failed to forward response {}: {:?}",

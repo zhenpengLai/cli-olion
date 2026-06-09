@@ -114,16 +114,9 @@ async fn handle_app_socket(
                             payload,
                             ..
                         }) => {
-                            // 通过 forwarder 转发指令到目标设备
                             let result = crate::relay::forwarder::forward_command(
-                                &hub_recv,
-                                &state_recv.db_pool,
-                                &state_recv.redis_conn,
-                                &claims.sub,
-                                &app_id_recv,
-                                &target_device,
-                                &request_id,
-                                &text_str,
+                                &hub_recv, &state_recv.db_pool, &state_recv.pending_requests,
+                                &claims.sub, &app_id_recv, &target_device, &request_id, &text_str,
                             ).await;
 
                             if let Err(e) = result {

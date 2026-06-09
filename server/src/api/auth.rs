@@ -189,7 +189,7 @@ pub async fn register(
         Json(AuthResponse {
             token,
             user: UserInfo {
-                id: user_row.id.to_string(),
+                id: user_row.id.clone(),
                 username: user_row.username,
             },
         }),
@@ -248,7 +248,7 @@ pub async fn login(
         Json(AuthResponse {
             token,
             user: UserInfo {
-                id: user_row.id.to_string(),
+                id: user_row.id.clone(),
                 username: user_row.username,
             },
         }),
