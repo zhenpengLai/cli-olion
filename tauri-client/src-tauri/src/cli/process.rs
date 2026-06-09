@@ -138,6 +138,11 @@ pub fn spawn_pty(
 
     let args_refs: Vec<&str> = actual_args.iter().map(|s| s.as_str()).collect();
 
+    tracing::info!(
+        "Spawning PTY: {} {} (cwd: {}, cols: {}, rows: {})",
+        actual_command, args_refs.join(" "), working_dir.display(), cols, rows
+    );
+
     let mut cmd = CommandBuilder::new(&actual_command);
     cmd.args(&args_refs);
     cmd.cwd(working_dir);
