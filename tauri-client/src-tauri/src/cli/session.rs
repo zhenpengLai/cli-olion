@@ -14,7 +14,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tokio::sync::{mpsc, RwLock};
+use tokio::sync::{broadcast, mpsc, RwLock};
 
 /// CLI 配置模板
 #[derive(Debug, Clone, Serialize)]
@@ -54,7 +54,8 @@ struct CliSession {
     process: process::PtyProcess,
     _reader_handle: tokio::task::JoinHandle<()>,
     info: SessionInfo,
-    output_tx: mpsc::UnboundedSender<String>,
+    /// 使用 broadcast channel 支持多个订阅者
+    output_tx: broadcast::Sender<String>,
 }
 
 /// CLI 会话管理器
@@ -169,8 +170,10 @@ impl CliManager {
             None => self.default_working_dir.lock().unwrap().clone(),
         };
 
-        // 输出通道
-        let (output_tx, _output_rx) = mpsc::unbounded_channel();
+        // 使用 broadcast channel + mpsc 桥接
+        let (output_tx, _output_rx) = broadcast::channel::<String>(256);
+        let bcast_tx = output_tx.clone();
+        let (pty_tx, mut pty_rx) = mpsc::unbounded_channel::<String>();
 
         let args_refs: Vec<&str> = config.args.iter().map(|s| s.as_str()).collect();
 
@@ -180,8 +183,15 @@ impl CliManager {
             &work_dir,
             cols,
             rows,
-            output_tx.clone(),
+            pty_tx,
         )?;
+
+        // 桥接: mpsc → broadcast
+        tokio::spawn(async move {
+            while let Some(text) = pty_rx.recv().await {
+                let _ = bcast_tx.send(text);
+            }
+        });
 
         let info = SessionInfo {
             id: session_id.clone(),
@@ -215,30 +225,16 @@ impl CliManager {
         Ok(())
     }
 
-    /// 获取会话的输出接收器（用于推送给前端）
-    pub async fn get_output_receiver(
+    /// 订阅会话输出 — 创建新的 receiver 并启动转发任务
+    pub async fn subscribe_output(
         &self,
         session_id: &str,
-    ) -> Result<mpsc::UnboundedReceiver<String>> {
+    ) -> Result<broadcast::Receiver<String>> {
         let sessions = self.sessions.read().await;
         let session = sessions
             .get(session_id)
             .with_context(|| format!("Session not found: {}", session_id))?;
-
-        // 创建一个新的订阅者 receiver
-        // 注意：每个会话只有一个 output_tx，多个订阅者需要 broadcast channel
-        // 当前简化实现：通过 subscribe 创建新的广播通道
-        // 对于 Phase 2，我们直接克隆 sender 并创建新 channel
-        let (tx, rx) = mpsc::unbounded_channel();
-        let orig_tx = session.output_tx.clone();
-
-        // 启动代理任务：将原始输出转发到新订阅者
-        // 注意：这是简化实现。更好的方式是用 tokio::sync::broadcast
-        // 当前折中：在 create 和 frontend 之间直接通过 Tauri events 传递
-        drop(tx);
-        drop(orig_tx);
-
-        Ok(rx)
+        Ok(session.output_tx.subscribe())
     }
 
     /// 列出所有活跃会话
@@ -259,7 +255,7 @@ impl CliManager {
         cols: u16,
         rows: u16,
         extra_args: Vec<String>,
-    ) -> Result<(String, mpsc::UnboundedReceiver<String>)> {
+    ) -> Result<(String, broadcast::Receiver<String>)> {
         let config = self
             .get_cli_config(cli_type)
             .await
@@ -271,9 +267,13 @@ impl CliManager {
             None => self.default_working_dir.lock().unwrap().clone(),
         };
 
-        let (output_tx, output_rx) = mpsc::unbounded_channel();
+        // 使用 broadcast channel 支持多个订阅者
+        let (output_tx, output_rx) = broadcast::channel::<String>(256);
 
-        // 合并默认参数 + 额外参数
+        // PTY 输出 → mpsc → broadcast (桥接)
+        let bcast_tx = output_tx.clone();
+        let (pty_tx, mut pty_rx) = mpsc::unbounded_channel::<String>();
+
         let mut all_args: Vec<String> = config.args.clone();
         all_args.extend(extra_args);
 
@@ -285,8 +285,15 @@ impl CliManager {
             &work_dir,
             cols,
             rows,
-            output_tx.clone(),
+            pty_tx,
         )?;
+
+        // 后台桥接: mpsc → broadcast
+        tokio::spawn(async move {
+            while let Some(text) = pty_rx.recv().await {
+                let _ = bcast_tx.send(text);
+            }
+        });
 
         let info = SessionInfo {
             id: session_id.clone(),
@@ -356,8 +363,8 @@ impl CliManager {
         self.sessions.read().await.len()
     }
 
-    /// 获取会话的输出发送端（用于 Tauri commands 直接发送事件）
-    pub async fn get_output_sender(&self, session_id: &str) -> Option<mpsc::UnboundedSender<String>> {
+    /// 获取会话的 broadcast 发送端（用于添加新的订阅）
+    pub async fn get_output_sender(&self, session_id: &str) -> Option<broadcast::Sender<String>> {
         self.sessions
             .read()
             .await

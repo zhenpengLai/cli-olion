@@ -1,20 +1,20 @@
 //! CLI 会话管理 Tauri Commands
-//!
-//! 通过 Tauri IPC 暴露给前端 React 的 CLI 管理功能。
 
 use crate::CliState;
 use tauri::{AppHandle, Emitter};
+use tauri::ipc::Channel;
 
-/// 创建新的 CLI 会话，启动后台任务将 PTY 输出推送到前端
+/// 创建会话，返回 session_id
 #[tauri::command]
 pub async fn create_session(
-    app: AppHandle,
+    _app: AppHandle,
     state: tauri::State<'_, CliState>,
     cli_type: String,
     working_dir: String,
     cols: u16,
     rows: u16,
     extra_args: Option<Vec<String>>,
+    on_output: Channel<String>,
 ) -> Result<String, String> {
     let work_dir = if working_dir.is_empty() {
         None
@@ -28,18 +28,50 @@ pub async fn create_session(
         .await
         .map_err(|e| format!("创建会话失败: {}", e))?;
 
-    // 启动后台任务：将 PTY 输出转发到 Tauri event
-    let event_name = format!("session-output-{}", session_id);
+    // 后台转发 broadcast → Channel (Tauri IPC)
     let sid = session_id.clone();
     tokio::spawn(async move {
-        while let Some(text) = output_rx.recv().await {
-            let _ = app.emit(&event_name, &text);
+        loop {
+            match output_rx.recv().await {
+                Ok(text) => { let _ = on_output.send(text); }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                    tracing::warn!("Session {} broadcast lagged by {} messages", sid, n);
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
         }
-        // 进程退出
-        let _ = app.emit(&format!("session-exit-{}", sid), &"");
+        let _ = _app.emit(&format!("session-exit-{}", sid), &"");
     });
 
     Ok(session_id)
+}
+
+/// 连接到已有会话的输出 (供 Terminal 页面使用)
+#[tauri::command]
+pub async fn connect_output(
+    state: tauri::State<'_, CliState>,
+    session_id: String,
+    on_output: Channel<String>,
+) -> Result<(), String> {
+    // 获取该会话的输出订阅
+    let mut rx = state
+        .manager
+        .subscribe_output(&session_id)
+        .await
+        .map_err(|e| format!("无法连接会话输出: {}", e))?;
+
+    // 转发到 Channel
+    tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(text) => { let _ = on_output.send(text); }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            }
+        }
+    });
+
+    Ok(())
 }
 
 /// 向指定会话发送输入
@@ -49,10 +81,7 @@ pub async fn send_input(
     session_id: String,
     data: String,
 ) -> Result<(), String> {
-    state
-        .manager
-        .send_input(&session_id, &data)
-        .await
+    state.manager.send_input(&session_id, &data).await
         .map_err(|e| format!("发送输入失败: {}", e))
 }
 
@@ -62,10 +91,7 @@ pub async fn kill_session(
     state: tauri::State<'_, CliState>,
     session_id: String,
 ) -> Result<(), String> {
-    state
-        .manager
-        .kill(&session_id)
-        .await
+    state.manager.kill(&session_id).await
         .map_err(|e| format!("终止会话失败: {}", e))
 }
 
@@ -93,9 +119,6 @@ pub async fn resize_session(
     cols: u16,
     rows: u16,
 ) -> Result<(), String> {
-    state
-        .manager
-        .resize(&session_id, cols, rows)
-        .await
+    state.manager.resize(&session_id, cols, rows).await
         .map_err(|e| format!("调整终端尺寸失败: {}", e))
 }

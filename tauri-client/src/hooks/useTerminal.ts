@@ -3,7 +3,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { Channel } from "@tauri-apps/api/core";
 import "@xterm/xterm/css/xterm.css";
 
 interface UseTerminalOptions {
@@ -12,7 +12,6 @@ interface UseTerminalOptions {
 
 export function useTerminal({ sessionId }: UseTerminalOptions) {
   const terminalRef = useRef<Terminal | null>(null);
-  const fitAddonRef = useRef<FitAddon | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -34,43 +33,39 @@ export function useTerminal({ sessionId }: UseTerminalOptions) {
 
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
-    fitAddonRef.current = fitAddon;
 
-    try {
-      term.loadAddon(new WebglAddon());
-    } catch { /* fallback to canvas */ }
+    try { term.loadAddon(new WebglAddon()); } catch { /* canvas fallback */ }
 
     term.open(containerRef.current);
     fitAddon.fit();
+    term.focus();
 
-    // 2. 直接写入欢迎信息验证终端渲染
-    term.writeln("\x1b[1;32m┌─────────────────────────────┐\x1b[0m");
-    term.writeln("\x1b[1;32m│  CLI Remote Terminal Ready   │\x1b[0m");
-    term.writeln("\x1b[1;32m│  Session: " + sessionId.substring(0, 8) + "...            │\x1b[0m");
-    term.writeln("\x1b[1;32m└─────────────────────────────┘\x1b[0m");
-    term.writeln("");
+    // 2. 创建 Channel 接收后端推送的输出
+    const channel = new Channel<string>();
+    channel.onmessage = (text) => {
+      term.write(text);
+    };
 
-    // 3. 用户输入 → Rust 后端
+    // 3. 调用 create_session 并传入 channel
+    invoke("create_session", {
+      cliType: "shell", // placeholder, will be called from Dashboard
+      workingDir: ".",
+      cols: term.cols,
+      rows: term.rows,
+      extraArgs: [],
+      onOutput: channel,
+    }).catch((e) => {
+      term.writeln("\x1b[31m创建会话失败: " + e + "\x1b[0m");
+    });
+
+    // 4. 用户输入 → Rust 后端
     term.onData((data) => {
       invoke("send_input", { sessionId, data }).catch((e) =>
-        term.writeln("\x1b[31mInput error: " + e + "\x1b[0m")
+        term.writeln("\x1b[31m输入错误: " + e + "\x1b[0m")
       );
     });
 
-    // 4. 监听 Rust 后端推送的输出事件
-    const eventName = `session-output-${sessionId}`;
-    let unlisten: (() => void) | undefined;
-
-    listen<string>(eventName, (event) => {
-      term.write(event.payload);
-    }).then((fn) => {
-      unlisten = fn;
-      term.writeln("\x1b[90m[输出监听已连接]\x1b[0m");
-    }).catch((e) => {
-      term.writeln("\x1b[31m[事件监听失败: " + e + "]\x1b[0m");
-    });
-
-    // 5. ResizeObserver
+    // 5. 终端尺寸自适应
     const observer = new ResizeObserver(() => {
       fitAddon.fit();
       invoke("resize_session", {
@@ -83,16 +78,14 @@ export function useTerminal({ sessionId }: UseTerminalOptions) {
 
     terminalRef.current = term;
 
-    // 6. 清理
     return () => {
       observer.disconnect();
-      unlisten?.();
       term.dispose();
     };
   }, [sessionId]);
 
   const focus = useCallback(() => terminalRef.current?.focus(), []);
-  const fit = useCallback(() => fitAddonRef.current?.fit(), []);
+  const fit = useCallback(() => terminalRef.current?.fitAddon?.fit(), []);
 
   return { containerRef, focus, fit };
 }
