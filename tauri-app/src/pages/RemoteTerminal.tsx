@@ -29,9 +29,9 @@ export default function RemoteTerminal() {
     wsConnected.current = true;
     const ws = new WebSocket(serverUrl.replace("https://","wss://").replace("http://","ws://")+`/ws/app?token=${token}`);
     ws.onopen = () => { setConnected(true); send({type:"subscribe",device_id:deviceId}); };
-    ws.onclose = () => { setConnected(false); wsConnected.current = false; };
+    ws.onclose = () => { setConnected(false); };
     wsRef.current = ws;
-    return () => { ws.onopen = ws.onclose = null; };
+    return () => { ws.onopen = ws.onclose = null; ws.close(); };
   }, [deviceId, serverUrl, token]);
 
   // xterm

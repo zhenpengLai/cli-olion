@@ -30,15 +30,14 @@ export default function DeviceControl() {
     send({type:"command",target_device:deviceId||"",request_id:`r${Date.now()}`,id:Date.now(),method,params:params||{}});
   }, [send, deviceId]);
 
-  // WebSocket connection
-  const mountedRef = useRef(true);
-  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
+  // WebSocket connection (ref 防 StrictMode 双连)
+  const wsConnected = useRef(false);
   useEffect(() => {
-    if (!deviceId||!serverUrl||!token) return;
+    if (!deviceId||!serverUrl||!token||wsConnected.current) return;
+    wsConnected.current = true;
     const ws = new WebSocket(serverUrl.replace("https://","wss://").replace("http://","ws://")+`/ws/app?token=${token}`);
     wsRef.current = ws;
-    let opened = false;
-    ws.onopen = () => { opened = true; send({type:"subscribe",device_id:deviceId}); sendCmd("session/list"); };
+    ws.onopen = () => { send({type:"subscribe",device_id:deviceId}); sendCmd("session/list"); };
     ws.onmessage = (e) => {
       try {
         const m = JSON.parse(e.data);
@@ -52,10 +51,7 @@ export default function DeviceControl() {
         }
       } catch {}
     };
-    return () => {
-      ws.onopen = null; ws.onmessage = null;
-      if (opened || ws.readyState===WebSocket.OPEN) ws.close();
-    };
+    return () => { ws.onopen=ws.onmessage=null; ws.close(); };
   }, [deviceId, serverUrl, token, send, sendCmd]);
 
   // Poll sessions every 3s
