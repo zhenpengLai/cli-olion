@@ -150,32 +150,30 @@ impl RemoteClient {
 
         let (mut ws_writer, mut ws_reader) = ws_stream.split();
 
-        // 心跳间隔
         let heartbeat_interval = Duration::from_secs(self.config.heartbeat_interval_secs);
         let mut cancel_rx = self.cancel_tx.subscribe();
-        let status = self.status.clone();
         let cli_manager = self.cli_manager.clone();
         let command_tx = self.command_tx.clone();
+        let command_rx_arc = self.command_rx.clone();
         let device_id = self.config.device_id.clone();
 
-        // ===== 发送任务 =====
+        // ===== 发送任务: 心跳 + 响应转发 =====
         let mut send_handle = tokio::spawn(async move {
+            let mut command_rx = command_rx_arc.lock().await;
             let mut heartbeat_tick = tokio::time::interval(heartbeat_interval);
-
             loop {
                 tokio::select! {
                     _ = heartbeat_tick.tick() => {
-                        let ping = OuterMessage::ping();
-                        if let Ok(json) = ping.to_json() {
-                            if ws_writer.send(Message::Text(json.into())).await.is_err() {
-                                tracing::warn!("Failed to send heartbeat");
-                                break;
-                            }
+                        if let Ok(json) = OuterMessage::ping().to_json() {
+                            if ws_writer.send(Message::Text(json.into())).await.is_err() { break; }
                         }
                     }
-                    _ = cancel_rx.changed() => {
-                        break;
+                    Some(resp) = command_rx.recv() => {
+                        if let Ok(json) = resp.to_json() {
+                            if ws_writer.send(Message::Text(json.into())).await.is_err() { break; }
+                        }
                     }
+                    _ = cancel_rx.changed() => { break; }
                 }
             }
         });
