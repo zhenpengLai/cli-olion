@@ -12,6 +12,7 @@ pub struct RemoteState {
     pub client: Arc<tokio::sync::RwLock<Option<Arc<RemoteClient>>>>,
     pub join_handle: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
     pub status: Arc<tokio::sync::RwLock<ConnectionStatus>>,
+    pub polling_handle: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
 }
 
 impl RemoteState {
@@ -20,6 +21,7 @@ impl RemoteState {
             client: Arc::new(tokio::sync::RwLock::new(None)),
             join_handle: Arc::new(tokio::sync::Mutex::new(None)),
             status: Arc::new(tokio::sync::RwLock::new(ConnectionStatus::Disconnected)),
+            polling_handle: Arc::new(tokio::sync::Mutex::new(None)),
         }
     }
 }
@@ -86,7 +88,8 @@ pub async fn start_remote_connection(
     };
 
     let cli_manager = cli_state.manager.clone();
-    let client = RemoteClient::new(config, cli_manager);
+    let status_arc = remote_state.status.clone();
+    let client = RemoteClient::new(config, cli_manager, status_arc);
     // 更新状态
     {
         let mut c = remote_state.client.write().await;
@@ -113,7 +116,7 @@ pub async fn start_remote_connection(
     // 启动状态轮询任务（通过 Tauri events 通知前端）
     let app_event = app.clone();
     let status_event = remote_state.status.clone();
-    tokio::spawn(async move {
+    let poll_handle = tokio::spawn(async move {
         let mut last_status = ConnectionStatus::Disconnected;
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
@@ -124,6 +127,11 @@ pub async fn start_remote_connection(
             }
         }
     });
+    // 保存轮询 handle 以便 stop 时终止
+    {
+        let mut ph = remote_state.polling_handle.lock().await;
+        *ph = Some(poll_handle);
+    }
 
     tracing::info!("Remote connection started");
     Ok(())
@@ -149,6 +157,12 @@ pub async fn stop_remote_connection(
 
     let mut c = remote_state.client.write().await;
     *c = None;
+
+    // 停止状态轮询任务
+    let mut ph = remote_state.polling_handle.lock().await;
+    if let Some(handle) = ph.take() {
+        handle.abort();
+    }
 
     tracing::info!("Remote connection stopped");
     Ok(())

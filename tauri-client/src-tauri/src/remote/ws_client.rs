@@ -67,14 +67,14 @@ pub struct RemoteClient {
 }
 
 impl RemoteClient {
-    /// 创建新的远程客户端
-    pub fn new(config: RemoteClientConfig, cli_manager: Arc<CliManager>) -> Self {
+    /// 创建新的远程客户端 (status 由调用方传入, 与 RemoteState 共享)
+    pub fn new(config: RemoteClientConfig, cli_manager: Arc<CliManager>, status: Arc<RwLock<ConnectionStatus>>) -> Self {
         let (command_tx, command_rx) = mpsc::unbounded_channel();
         let (cancel_tx, _) = tokio::sync::watch::channel(false);
 
         RemoteClient {
             config,
-            status: Arc::new(RwLock::new(ConnectionStatus::Disconnected)),
+            status,
             command_tx,
             command_rx: Arc::new(Mutex::new(command_rx)),
             cancel_tx: Arc::new(cancel_tx),
@@ -94,9 +94,7 @@ impl RemoteClient {
         let mut cancel_rx = self.cancel_tx.subscribe();
 
         loop {
-            // 检查取消
             if *cancel_rx.borrow() {
-                tracing::info!("Remote connection cancelled");
                 break;
             }
 
@@ -106,20 +104,13 @@ impl RemoteClient {
                 ConnectionStatus::Connecting
             };
 
-            match self.connect_once().await {
-                Ok(()) => {
-                    // 连接成功
-                    *self.status.write().await = ConnectionStatus::Connected;
-                    tracing::info!("Remote connection established successfully");
-                    reconnect_delay = self.config.reconnect_base_delay_secs; // 重置延迟
-                }
-                Err(e) => {
-                    tracing::warn!("Remote connection failed: {}. Retrying in {}s...", e, reconnect_delay);
-                    *self.status.write().await = ConnectionStatus::Reconnecting;
-                }
+            // connect_once 内部在握手成功后立即设置 status=Connected,
+            // 仅当连接断开时才返回 Err
+            if let Err(e) = self.connect_once().await {
+                tracing::warn!("Remote connection lost: {}. Reconnecting in {}s...", e, reconnect_delay);
+                *self.status.write().await = ConnectionStatus::Reconnecting;
             }
 
-            // 等待后重连（指数退避）
             tokio::select! {
                 _ = tokio::time::sleep(Duration::from_secs(reconnect_delay)) => {
                     reconnect_delay = (reconnect_delay * 2).min(max_delay);
@@ -159,6 +150,10 @@ impl RemoteClient {
 
         // 订阅全局事件广播 (会话输出 → WS → 服务器 → 移动端)
         let mut global_events = cli_manager.global_event_tx().subscribe();
+
+        // 连接已建立, 更新状态
+        *self.status.write().await = ConnectionStatus::Connected;
+        tracing::info!("Remote connection established successfully");
 
         // ===== 发送任务: 心跳 + 响应 + 实时输出事件 =====
         let mut send_handle = tokio::spawn(async move {
