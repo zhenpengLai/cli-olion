@@ -20,6 +20,7 @@ export default function RemoteTerminal() {
   const [inputText, setInputText] = useState("");
   const [connected, setConnected] = useState(false);
   const [cliType, setCliType] = useState<string>("");
+  const [workingDir, setWorkingDir] = useState<string>("");
   const [termReady, setTermReady] = useState(false);
 
   const historyPendingRef = useRef(false);
@@ -69,10 +70,10 @@ export default function RemoteTerminal() {
         const m = JSON.parse(e.data);
         if (m.type !== "response" || !m.payload) return;
 
-        // session/list 响应 → 提取 cli_type
+        // session/list 响应 → 提取 cli_type + working_dir
         if (m.payload.id === sessionListReqIdRef.current && Array.isArray(m.payload.result)) {
           const s = m.payload.result.find((x:SessionInfo) => x.id === activeSid);
-          if (s) setCliType(s.cli_type);
+          if (s) { setCliType(s.cli_type); setWorkingDir(s.working_dir); }
           return;
         }
 
@@ -181,6 +182,7 @@ export default function RemoteTerminal() {
       <header className="rt-header">
         <button className="btn-back" onClick={()=>navigate("/devices")}>←</button>
         <span className="rt-title">{deviceId?.slice(0,12)}... — {activeSid?.slice(0,8)||"无会话"} {connected?"":"(断开)"}</span>
+        {workingDir && <span className="rt-dir" title={workingDir}>{workingDir}</span>}
       </header>
       <div className="rt-body" ref={containerRef} />
       <div className="rt-input-bar">

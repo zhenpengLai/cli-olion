@@ -27,6 +27,7 @@ pub async fn handle_command(
         "session/list" => handle_session_list(cli_manager, request).await,
         "session/resize" => handle_session_resize(cli_manager, request).await,
         "session/output" => handle_session_output(cli_manager, request).await,
+        "dir/sessions" => handle_dir_sessions(cli_manager, request).await,
         _ => JsonRpcResponse::failure(
             request.id,
             JsonRpcError::method_not_found(&request.method),
@@ -237,6 +238,29 @@ async fn handle_session_output(cli_manager: &CliManager, request: &JsonRpcReques
             JsonRpcResponse::failure(request.id, JsonRpcError::session_not_found(session_id))
         }
     }
+}
+
+/// 处理 dir/sessions — 列出目录下的历史会话
+async fn handle_dir_sessions(
+    cli_manager: &CliManager,
+    request: &JsonRpcRequest,
+) -> JsonRpcResponse {
+    let params = match &request.params {
+        Some(p) => p,
+        None => return JsonRpcResponse::failure(request.id, JsonRpcError::invalid_params("Missing params")),
+    };
+    let dir = match params.get("directory").and_then(|v| v.as_str()) {
+        Some(d) => d,
+        None => return JsonRpcResponse::failure(request.id, JsonRpcError::invalid_params("Missing directory")),
+    };
+
+    let sessions = cli_manager.list_directory_sessions(dir).await;
+    let result: Vec<serde_json::Value> = sessions.iter().map(|s| json!({
+        "id": s.id,
+        "modified": s.modified,
+        "summary": s.summary,
+    })).collect();
+    JsonRpcResponse::success(request.id, json!(result))
 }
 
 fn base64_encode(data: &[u8]) -> String {

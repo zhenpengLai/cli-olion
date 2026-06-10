@@ -47,12 +47,20 @@ export default function DeviceControl() {
     ws.onmessage = (e) => {
       try {
         const m = JSON.parse(e.data);
-        console.log("[DeviceControl] recv:", m.type, JSON.stringify(m).slice(0,200));
         if (m.type==="response") {
-          const r = m.payload?.result || (m.result && m.result?.result) || m.result;
+          const r = m.payload?.result ?? m.result;
           if (r && Array.isArray(r)) {
-            console.log("[DeviceControl] sessions:", r.length);
-            setSessions(r.map((s:any)=>({id:s.id,name:s.name||s.cli_type,cli_type:s.cli_type,status:s.status,working_dir:s.working_dir,created_at:s.created_at||""})));
+            const first = r.length > 0 ? (r[0] as any) : null;
+            // 区分 session/list (有 status 字段) 和 dir/sessions (有 modified/summary)
+            // 空数组默认当作 session/list (比如没有活动会话)
+            if (!first || "status" in first) {
+              const list = r as any[];
+              setSessions(list.map((s:any)=>({id:s.id,name:s.name||s.cli_type,cli_type:s.cli_type,status:s.status,working_dir:s.working_dir,created_at:s.created_at||""})));
+              const dirs = [...new Set(list.map((s:any)=>s.working_dir).filter(Boolean))] as string[];
+              setFolders(dirs);
+            } else {
+              setDirSessions(r.map((d:any)=>({id:d.id,modified:d.modified,summary:d.summary})));
+            }
           }
         }
       } catch {}
@@ -71,7 +79,7 @@ export default function DeviceControl() {
   const handleExpandDir = (dir:string) => {
     if (expandedDir===dir) { setExpandedDir(null); return; }
     setExpandedDir(dir);
-    sendCmd("session/list"); // In future: list_directory_sessions
+    send({type:"command",target_device:deviceId||"",request_id:`ds${Date.now()}`,id:Date.now(),method:"dir/sessions",params:{directory:dir}});
   };
 
   const handleResume = (sessionId:string, dir:string) => {

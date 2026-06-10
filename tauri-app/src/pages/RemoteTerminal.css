@@ -2,6 +2,7 @@
 .rt-header { display:flex; align-items:center; gap:8px; padding:8px 10px; background:var(--bg-secondary); border-bottom:1px solid var(--border); flex-shrink:0; }
 .btn-back,.btn-create-sm { padding:6px 10px; background:transparent; border:1px solid var(--border); border-radius:4px; color:var(--text-secondary); font-size:16px; cursor:pointer; }
 .rt-title { flex:1; font-size:12px; color:var(--accent); font-family:monospace; }
+.rt-dir { font-size:10px; color:var(--text-secondary); font-family:monospace; max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex-shrink:0; }
 .rt-create-panel { display:flex; gap:6px; padding:8px 10px; background:var(--bg-secondary); border-bottom:1px solid var(--border); }
 .rt-create-panel select,.rt-create-panel input { flex:1; padding:8px; background:var(--bg-primary); border:1px solid var(--border); border-radius:6px; color:var(--text-primary); font-size:13px; min-width:0; }
 .btn-create-action { padding:8px 16px; background:var(--accent); color:#000; border:none; border-radius:6px; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; }
