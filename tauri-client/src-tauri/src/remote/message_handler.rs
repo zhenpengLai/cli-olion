@@ -214,7 +214,8 @@ async fn handle_session_resize(
     }
 }
 
-/// 处理 session/output — 将历史缓冲区单帧原子推送到 WS (避免分片与实时输出交叠)
+/// 处理 session/output — 历史走 base64 响应通道, 避免与 global_event_tx 实时流交叠
+/// 参考 ttyd: 历史回放与实时输出分离, 移动端先 reset 终端再写入历史, 最后刷新缓存帧
 async fn handle_session_output(cli_manager: &CliManager, request: &JsonRpcRequest) -> JsonRpcResponse {
     let params = match &request.params {
         Some(p) => p,
@@ -227,16 +228,20 @@ async fn handle_session_output(cli_manager: &CliManager, request: &JsonRpcReques
     match cli_manager.read_output(session_id).await {
         Ok(data) => {
             let total = data.len();
-            let bcast = cli_manager.global_event_tx();
-            let _ = bcast.send((session_id.to_string(), data));
-            tracing::info!("session/output {} streamed {} bytes as single frame", session_id, total);
-            JsonRpcResponse::success(request.id, json!({"total_bytes": total}))
+            let b64 = base64_encode(&data);
+            tracing::info!("session/output {} returned {} bytes (base64)", session_id, total);
+            JsonRpcResponse::success(request.id, json!({"data": b64, "total_bytes": total}))
         }
         Err(e) => {
             tracing::warn!("session/output {} failed: {:?}", session_id, e);
             JsonRpcResponse::failure(request.id, JsonRpcError::session_not_found(session_id))
         }
     }
+}
+
+fn base64_encode(data: &[u8]) -> String {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD.encode(data)
 }
 
 #[cfg(test)]

@@ -176,16 +176,25 @@ impl RemoteClient {
                             if ws_writer.send(Message::Text(json.into())).await.is_err() { break; }
                         }
                     }
-                    Ok((sid, data)) = global_events.recv() => {
-                        // 二进制帧: [0x01][4B sid_len][sid_utf8][4B data_len][raw_bytes]
-                        let sid_bytes = sid.as_bytes();
-                        let mut frame = Vec::with_capacity(9 + sid_bytes.len() + data.len());
-                        frame.push(0x01);
-                        frame.extend_from_slice(&(sid_bytes.len() as u32).to_be_bytes());
-                        frame.extend_from_slice(sid_bytes);
-                        frame.extend_from_slice(&(data.len() as u32).to_be_bytes());
-                        frame.extend_from_slice(&data);
-                        if ws_writer.send(Message::Binary(frame.into())).await.is_err() { break; }
+                    recv = global_events.recv() => {
+                        match recv {
+                            Ok((sid, data, frame_type)) => {
+                                // 二进制帧: [1B type][4B sid_len][sid_utf8][4B data_len][raw_bytes]
+                                // type: 0x01=实时输出 0x02=历史回放
+                                let sid_bytes = sid.as_bytes();
+                                let mut frame = Vec::with_capacity(9 + sid_bytes.len() + data.len());
+                                frame.push(frame_type);
+                                frame.extend_from_slice(&(sid_bytes.len() as u32).to_be_bytes());
+                                frame.extend_from_slice(sid_bytes);
+                                frame.extend_from_slice(&(data.len() as u32).to_be_bytes());
+                                frame.extend_from_slice(&data);
+                                if ws_writer.send(Message::Binary(frame.into())).await.is_err() { break; }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                                tracing::warn!("global_events lagged by {} messages, terminal may need resync", n);
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                        }
                     }
                     _ = cancel_rx.changed() => { break; }
                 }

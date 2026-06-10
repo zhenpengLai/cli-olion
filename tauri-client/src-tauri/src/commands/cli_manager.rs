@@ -28,7 +28,7 @@ pub async fn create_session(
         std::path::PathBuf::from(&working_dir)
     };
 
-    // Claude Code TUI 需要宽终端避免窄屏渲染错乱
+    // Claude Code TUI 需要宽终端; shell 使用客户端传入尺寸
     let term_cols: u16 = if cli_type == "claude" { 120 } else { cols };
     let term_rows: u16 = if cli_type == "claude" { 40 } else { rows };
 
@@ -94,7 +94,7 @@ pub async fn create_session(
                     let b64 = engine.encode(&buf[..n]);
                     let _ = app_read.emit(&format!("pty:data:{}", sess_id), &b64);
                     // global_event_tx 发送原始字节 (WS binary 直传, 无base64开销)
-                    let _ = bcast.send((sess_id.clone(), buf[..n].to_vec()));
+                    let _ = bcast.send((sess_id.clone(), buf[..n].to_vec(), 0x01)); // 0x01=实时输出
                     if let Ok(mut b) = out_buf_thread.lock() {
                         b.extend_from_slice(&buf[..n]);
                         if b.len() > 500_000 { *b = b[b.len()-250000..].to_vec(); }

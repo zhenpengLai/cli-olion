@@ -1,6 +1,5 @@
 import { useEffect, useRef, useCallback } from "react";
 import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import "@xterm/xterm/css/xterm.css";
@@ -23,12 +22,10 @@ export function useTerminal({ sessionId }: UseTerminalOptions) {
       theme: { background: "#0f0f23", foreground: "#e0e0e0", cursor: "#00d4aa" },
       scrollback: 10000,
       convertEol: true,
+      cols: 120, rows: 40,
     });
 
-    const fitAddon = new FitAddon();
-    term.loadAddon(fitAddon);
     term.open(containerRef.current);
-    fitAddon.fit();
     term.focus();
 
     term.writeln("\x1b[1;32mCLI Terminal Ready\x1b[0m");
@@ -57,18 +54,11 @@ export function useTerminal({ sessionId }: UseTerminalOptions) {
       term.writeln("\n\x1b[90m[进程已退出]\x1b[0m");
     }).then((fn) => { unlistenExit = fn; });
 
-    const observer = new ResizeObserver(() => {
-      fitAddon.fit();
-      invoke("resize_session", { sessionId, cols: term.cols, rows: term.rows }).catch(() => {});
-    });
-    observer.observe(containerRef.current);
-
     terminalRef.current = term;
 
     return () => {
       unlistenData?.();
       unlistenExit?.();
-      observer.disconnect();
       term.dispose();
     };
   }, [sessionId]);

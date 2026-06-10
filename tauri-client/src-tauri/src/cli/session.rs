@@ -9,6 +9,7 @@
 
 use super::process;
 use anyhow::{Context, Result};
+use portable_pty::PtySize;
 use base64::Engine;
 use chrono::Utc;
 use serde::Serialize;
@@ -78,7 +79,7 @@ pub struct CliManager {
     sessions: RwLock<HashMap<String, CliSession>>,
     cli_configs: RwLock<HashMap<String, CliConfig>>,
     default_working_dir: Mutex<PathBuf>,
-    global_event_tx: broadcast::Sender<(String, Vec<u8>)>,
+    global_event_tx: broadcast::Sender<(String, Vec<u8>, u8)>,
 }
 
 impl CliManager {
@@ -139,7 +140,7 @@ impl CliManager {
             sessions: RwLock::new(HashMap::new()),
             cli_configs: RwLock::new(cli_configs),
             default_working_dir: Mutex::new(std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))),
-            global_event_tx: broadcast::channel::<(String, Vec<u8>)>(256).0,
+            global_event_tx: broadcast::channel::<(String, Vec<u8>, u8)>(1024).0,
         }
     }
 
@@ -396,9 +397,13 @@ impl CliManager {
             .get(session_id)
             .with_context(|| format!("Session not found: {}", session_id))?;
 
-        let resize_seq = format!("\x1b[8;{};{}t", rows, cols);
-        let mut writer = session.process.writer.lock().unwrap();
-        writer.write_all(resize_seq.as_bytes())?;
+        // 调整 PTY 尺寸 → 触发 SIGWINCH, 子进程通过 ioctl 感知新尺寸
+        if let Some(ref master) = session._master {
+            master.lock().unwrap()
+                .resize(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
+                .context("PTY resize failed")?;
+        }
+
         Ok(())
     }
 
@@ -575,7 +580,7 @@ impl CliManager {
     }
 
     /// 全局事件广播发送端 (WS客户端订阅此通道)
-    pub fn global_event_tx(&self) -> broadcast::Sender<(String, Vec<u8>)> {
+    pub fn global_event_tx(&self) -> broadcast::Sender<(String, Vec<u8>, u8)> {
         self.global_event_tx.clone()
     }
 

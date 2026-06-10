@@ -2,7 +2,6 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Terminal } from "@xterm/xterm";
-import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { useRemoteControl } from "../hooks/useRemoteControl";
 import "@xterm/xterm/css/xterm.css";
@@ -71,23 +70,29 @@ export default function Dashboard() {
   useEffect(() => { loadConfigs(); loadHistory(); refresh(); const i=setInterval(refresh,3000); return ()=>clearInterval(i); }, [loadConfigs,loadHistory,refresh]);
   useEffect(() => { loadPerms(selectedCli); }, [selectedCli,loadPerms]);
 
-  // Terminal lifecycle
+  const activeSession = sessions.find(s=>s.id===activeId);
+
+  // Terminal lifecycle — 固定 cols/rows 对齐 PTY, 不用 FitAddon
+  // PTY 宽度不变 → ANSI CUP 光标定位永远准确
   useEffect(() => {
     if (!activeId || !termContainerRef.current) return;
-    const term = new Terminal({ cursorBlink:true, fontSize:14, fontFamily:'Menlo,"Cascadia Code",monospace', theme:{background:"#0f0f23",foreground:"#e0e0e0",cursor:"#00d4aa"}, scrollback:10000, convertEol:true, allowTransparency:false, smoothScrollDuration:0 });
-    const fit = new FitAddon(); term.loadAddon(fit); try{term.loadAddon(new WebglAddon());}catch{}
-    term.open(termContainerRef.current); fit.fit(); term.focus();
+    const activeCliType = activeSession?.cli_type;
+    if (!activeCliType) return; // 等待 session 列表加载完毕(cli_type 已知)
+    const isClaude = activeCliType === "claude";
+    const termCols = isClaude ? 120 : 80;
+    const termRows = isClaude ? 40 : 24;
+    const term = new Terminal({ cursorBlink:true, fontSize:14, fontFamily:'Menlo,"Cascadia Code",monospace', theme:{background:"#0f0f23",foreground:"#e0e0e0",cursor:"#00d4aa"}, scrollback:10000, convertEol:true, allowTransparency:false, smoothScrollDuration:0, cols: termCols, rows: termRows });
+    try{term.loadAddon(new WebglAddon());}catch{}
+    term.open(termContainerRef.current); term.focus();
     term.onData(d=>{ invoke("send_input",{sessionId:activeId,data:d}).catch(()=>{}); });
-    const obs = new ResizeObserver(()=>{ fit.fit(); invoke("resize_session",{sessionId:activeId,cols:term.cols,rows:term.rows}).catch(()=>{}); });
-    obs.observe(termContainerRef.current);
     let unlisten: (()=>void)|undefined;
     listen<string>(`pty:data:${activeId}`,e=>{ try{const bin=atob(e.payload);const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);term.write(bytes);}catch{} }).then(f=>{unlisten=f;});
     listen<number>(`pty:exit:${activeId}`,_=>{ term.writeln("\n\x1b[90m[进程已退出]\x1b[0m"); });
     termRef.current = term;
     // 回放历史: output_buffer 分片 → pty:data 事件流 (与实时输出走同一通道)
     invoke("replay_session_history", { sessionId: activeId }).catch(()=>{});
-    return () => { unlisten?.(); obs.disconnect(); term.dispose(); };
-  }, [activeId]);
+    return () => { unlisten?.(); term.dispose(); };
+  }, [activeId, activeSession?.cli_type]);
 
   const handlePickDir = async () => { try { const p=await invoke<string|null>("pick_directory"); if(p){ setWorkingDir(p); await invoke("add_dir_history",{dir:p}); setDirHistory(await invoke<string[]>("get_dir_history")); } } catch {} };
   const toggleDir = async (dir:string) => {
@@ -135,8 +140,6 @@ export default function Dashboard() {
       try { await invoke("start_remote_connection"); } catch(e) { console.error("Auto-connect failed:",e); }
     } catch { setLoginErr("无法连接服务器"); }
   };
-
-  const activeSession = sessions.find(s=>s.id===activeId);
 
   return (
     <div className="dash">

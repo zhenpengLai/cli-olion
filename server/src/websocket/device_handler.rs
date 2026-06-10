@@ -173,14 +173,6 @@ async fn handle_device_socket(
                                         );
                                     }
                                 }
-                                Ok(shared::protocol::OuterMessage::Event { event_kind, session_id, data }) => {
-                                    let event_msg = shared::protocol::OuterMessage::event(
-                                        &event_kind, &session_id, &data,
-                                    );
-                                    if let Ok(json) = event_msg.to_json() {
-                                        hub_recv.broadcast_text_to_subscribers(&device_id_recv, json).await;
-                                    }
-                                }
                                 Ok(other) => {
                                     tracing::debug!("Device {} sent: {:?}", device_id_recv, other);
                                 }
