@@ -8,7 +8,7 @@ mod relay;
 mod websocket;
 
 use anyhow::Result;
-use axum::{middleware, routing::{get, post}, Router};
+use axum::{middleware, routing::{get, post, put}, Router};
 use std::sync::Arc;
 use tower_http::cors::{Any, CorsLayer};
 
@@ -59,6 +59,10 @@ async fn run() -> Result<()> {
         .route("/api/devices/{device_id}", get(api::device::get_device)
             .route_layer(middleware::from_fn_with_state(state.clone(), api::middleware::jwt_auth)))
         .route("/api/devices/{device_id}/bind", post(api::device::bind_device)
+            .route_layer(middleware::from_fn_with_state(state.clone(), api::middleware::jwt_auth)))
+        .route("/api/devices/{device_id}/rename", put(api::device::rename_device)
+            .route_layer(middleware::from_fn_with_state(state.clone(), api::middleware::jwt_auth)))
+        .route("/api/auth/me", get(api::auth::whoami)
             .route_layer(middleware::from_fn_with_state(state.clone(), api::middleware::jwt_auth)))
         .route("/ws/device", get(websocket::device_handler::device_ws_handler))
         .route("/ws/app", get(websocket::app_handler::app_ws_handler))

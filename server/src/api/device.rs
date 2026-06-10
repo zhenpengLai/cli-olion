@@ -66,6 +66,22 @@ pub async fn get_device(
     Ok(Json(DeviceResponse::from(d)))
 }
 
+#[derive(Debug, Deserialize)]
+pub struct RenameDeviceRequest { pub device_name: String, }
+
+pub async fn rename_device(
+    State(state): State<Arc<AppState>>, user: AuthenticatedUser, Path(device_id): Path<String>,
+    Json(req): Json<RenameDeviceRequest>,
+) -> Result<Json<DeviceResponse>, (StatusCode, Json<ErrorResponse>)> {
+    if req.device_name.trim().is_empty() { return err(StatusCode::BAD_REQUEST, "INVALID_DEVICE_NAME", "设备名称不能为空"); }
+    // 验证设备属于当前用户
+    if !dm::belongs_to_user(&state.db_pool, &device_id, &user.user_id).await.map_err(|e| internal_err(e))? {
+        return err(StatusCode::FORBIDDEN, "FORBIDDEN", "无权操作此设备");
+    }
+    let d = dm::upsert_device(&state.db_pool, &device_id, req.device_name.trim(), Some(&user.user_id)).await.map_err(|e| internal_err(e))?;
+    Ok(Json(DeviceResponse::from(d)))
+}
+
 fn err<T>(s: StatusCode, e: &str, m: &str) -> Result<T, (StatusCode, Json<ErrorResponse>)> {
     Err((s, Json(ErrorResponse{error:e.into(),message:m.into()})))
 }

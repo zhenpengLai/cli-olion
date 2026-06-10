@@ -34,7 +34,7 @@ export default function Dashboard() {
   const [permModes, setPermModes] = useState<PermMode[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [showCreate, setShowCreate] = useState(false);
+  const [showCreate, setShowCreate] = useState<false | {cliType?: string; workingDir?: string}>(false);
   const [showLogin, setShowLogin] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [historyModalDir, setHistoryModalDir] = useState("");
@@ -54,6 +54,10 @@ export default function Dashboard() {
   const [loginForm, setLoginForm] = useState({ server: "https://localhost:3000", user: "", pass: "" });
   const [loginErr, setLoginErr] = useState("");
   const [deviceId, setDeviceId] = useState("");
+  const [deviceName, setDeviceName] = useState("");
+  const [editDeviceName, setEditDeviceName] = useState(false);
+  const [deviceNameInput, setDeviceNameInput] = useState("");
+  const [username, setUsername] = useState("");
   const [isRegister, setIsRegister] = useState(false);
 
   const termRef = useRef<Terminal | null>(null);
@@ -61,6 +65,8 @@ export default function Dashboard() {
 
   useEffect(() => { (async () => { try { const t=await invoke<string|null>("get_token"); const u=await invoke<string|null>("get_server_url"); setHasRemote(!!(t&&u)); } catch{} })(); }, []);
   useEffect(() => { (async () => { try { setDeviceId(await invoke<string>("get_device_id")); } catch{} })(); }, []);
+  useEffect(() => { (async () => { try { const u=await invoke<string|null>("get_username"); if(u)setUsername(u); } catch{} })(); }, [hasRemote]);
+  useEffect(() => { if(deviceId)setDeviceName(deviceId.slice(0,8)); }, [deviceId]);
 
   const loadConfigs = useCallback(async () => { try { setCliConfigs(await invoke<CliConfig[]>("get_cli_configs")); } catch {} }, []);
   const loadHistory = useCallback(async () => { try { const h=await invoke<string[]>("get_dir_history"); setDirHistory(h); if(h.length) setWorkingDir(h[0]); } catch {} }, []);
@@ -69,6 +75,14 @@ export default function Dashboard() {
 
   useEffect(() => { loadConfigs(); loadHistory(); refresh(); const i=setInterval(refresh,3000); return ()=>clearInterval(i); }, [loadConfigs,loadHistory,refresh]);
   useEffect(() => { loadPerms(selectedCli); }, [selectedCli,loadPerms]);
+  // 依据历史数据新建: 打开弹窗时预填工作目录和 CLI 类型
+  useEffect(() => {
+    if (showCreate && typeof showCreate === 'object') {
+      if (showCreate.workingDir !== undefined) setWorkingDir(showCreate.workingDir);
+      if (showCreate.cliType !== undefined) setSelectedCli(showCreate.cliType);
+      setError("");
+    }
+  }, [showCreate]);
 
   const activeSession = sessions.find(s=>s.id===activeId);
 
@@ -135,18 +149,38 @@ export default function Dashboard() {
       const data = await resp.json();
       if(!resp.ok){ setLoginErr(data.message||"请求失败"); return; }
       await invoke("save_token",{token:data.token}); await invoke("save_server_url",{url:loginForm.server});
+      await invoke("save_username",{username:data.user.username}); setUsername(data.user.username);
       setHasRemote(true); setShowLogin(false);
       // 登录后自动建立设备连接
       try { await invoke("start_remote_connection"); } catch(e) { console.error("Auto-connect failed:",e); }
     } catch { setLoginErr("无法连接服务器"); }
   };
 
+  const handleLogout = async () => {
+    try { await invoke("stop_remote_connection"); } catch {}
+    await invoke("clear_token");
+    setHasRemote(false); setUsername(""); setDeviceName(deviceId.slice(0,8));
+  };
+
+  const handleDeviceRename = async () => {
+    const name = deviceNameInput.trim();
+    if (!name || !deviceId) return;
+    try {
+      await invoke("rename_device", { deviceId, newName: name });
+      setDeviceName(name); setEditDeviceName(false);
+    } catch (e: any) { setLoginErr(e?.toString()||"重命名失败"); }
+  };
+
   return (
     <div className="dash">
       {/* ====== 左侧栏 ====== */}
       <aside className="side">
-        <div className="side-top"><h1 className="logo">⚡ CLI Remote</h1><span className={`badge ${remote.isConnected?"on":"off"}`}>{remote.isConnected?"🟢":"🏠"}</span></div>
-        <button className="btn-add" onClick={()=>setShowCreate(true)}><span className="add-icon">+</span> 新建会话</button>
+        <div className="side-top"><h1 className="logo">⚡ CLI Remote</h1>
+          <span className={`badge badge-${remote.status === "Connected" ? "on" : remote.status === "Connecting" || remote.status === "Reconnecting" ? "pending" : "off"}`}>
+            {remote.status === "Connected" ? "🟢" : remote.status === "Connecting" ? "⏳" : remote.status === "Reconnecting" ? "🔄" : "🏠"}
+          </span>
+        </div>
+        <button className="btn-add" onClick={()=>setShowCreate({})}><span className="add-icon">+</span> 新建会话</button>
 
         {/* 活跃会话 */}
         <div className="sess-list">
@@ -162,6 +196,7 @@ export default function Dashboard() {
                 )}
                 <span className="sess-path">{s.working_dir.split("\\").pop()} · {statusText(s)}</span>
               </div>
+              <button className="sess-clone" onClick={e=>{e.stopPropagation();setShowCreate({cliType:s.cli_type,workingDir:s.working_dir});}} title="基于此新建">📋</button>
               <button className="sess-kill" onClick={e=>{e.stopPropagation();handleKill(s.id);}}>⏻</button>
             </div>
           ))}
@@ -187,6 +222,7 @@ export default function Dashboard() {
                     <div key={ds.id} className="dir-sess" onClick={()=>resumeSession(dir,ds)}>
                       <span className="dir-sess-time">{ds.modified}</span>
                       <span className="dir-sess-text">{ds.summary||ds.id.slice(0,12)}</span>
+                      <button className="dir-sess-new" onClick={e=>{e.stopPropagation();setShowCreate({workingDir:dir});}} title="基于此新建会话">+</button>
                     </div>
                   ))}
                 </div>
@@ -196,19 +232,55 @@ export default function Dashboard() {
         </div>
 
         <div className="side-bot">
-          {deviceId && (
-            <div className="device-id-bar" title="点击复制设备ID" onClick={async()=>{await navigator.clipboard.writeText(deviceId);}}>
-              <span className="dev-label">设备ID 📋</span>
-              <span className="dev-val">{deviceId.slice(0,16)}...</span>
+          {/* 账号信息 */}
+          {username && (
+            <div className="side-account">
+              <span className="account-icon">👤</span>
+              <span className="account-name">{username}</span>
             </div>
           )}
-          {hasRemote && !remote.isConnected ? (
-            <button onClick={remote.connect} className="btn-connect">连接远程</button>
-          ) : hasRemote && remote.isConnected ? (
-            <button onClick={remote.disconnect} className="btn-connect on">断开远程</button>
-          ) : (
-            <button onClick={()=>setShowLogin(true)} className="btn-connect btn-login">登录远程</button>
+          {/* 设备名称 + 设备ID */}
+          {deviceId && (
+            <div className="device-id-bar">
+              {editDeviceName ? (
+                <div className="dev-name-edit">
+                  <input value={deviceNameInput} onChange={e=>setDeviceNameInput(e.target.value)}
+                    onKeyDown={e=>{if(e.key==="Enter")handleDeviceRename();if(e.key==="Escape")setEditDeviceName(false);}}
+                    autoFocus className="dev-name-inp" placeholder="设备名称" />
+                  <button onClick={handleDeviceRename} className="dev-name-ok">✓</button>
+                  <button onClick={()=>setEditDeviceName(false)} className="dev-name-cancel">✕</button>
+                </div>
+              ) : (
+                <div className="dev-name-display" title="点击复制设备ID" onClick={async()=>{await navigator.clipboard.writeText(deviceId);}}>
+                  <span className="dev-label">🖥 {deviceName}</span>
+                  <button className="dev-edit-btn" onClick={e=>{e.stopPropagation();setDeviceNameInput(deviceName);setEditDeviceName(true);}} title="重命名">✎</button>
+                </div>
+              )}
+              <span className="dev-val" title={deviceId}>{deviceId.slice(0,16)}...</span>
+            </div>
           )}
+          {/* 连接状态 */}
+          <div className={`conn-status conn-${remote.status === "Connected" ? "on" : remote.status === "Connecting" || remote.status === "Reconnecting" ? "pending" : "off"}`}>
+            <span className={`conn-dot conn-dot-${remote.status === "Connected" ? "on" : remote.status === "Connecting" || remote.status === "Reconnecting" ? "pending" : "off"}`} />
+            <span className="conn-label">
+              {remote.status === "Connected" ? "已连接远程" : remote.status === "Connecting" ? "正在连接..." : remote.status === "Reconnecting" ? "正在重连..." : hasRemote ? "未连接远程" : "本地模式"}
+            </span>
+          </div>
+          {/* 按钮组 */}
+          <div className="side-btn-group">
+            {!hasRemote ? (
+              <button onClick={()=>setShowLogin(true)} className="btn-connect btn-login">登录远程</button>
+            ) : remote.status === "Connected" ? (
+              <button onClick={remote.disconnect} disabled={remote.loading} className="btn-connect on">断开远程</button>
+            ) : remote.status === "Connecting" || remote.status === "Reconnecting" ? (
+              <button className="btn-connect loading" disabled><span className="spinner" /> {remote.status === "Connecting" ? "连接中..." : "重连中..."}</button>
+            ) : (
+              <button onClick={remote.connect} disabled={remote.loading} className="btn-connect">连接远程</button>
+            )}
+            {hasRemote && (
+              <button onClick={handleLogout} className="btn-connect btn-logout">退出登录</button>
+            )}
+          </div>
         </div>
       </aside>
 
@@ -225,13 +297,13 @@ export default function Dashboard() {
         ) : (
           <div className="hero"><h2>选择 CLI 或文件夹开始</h2>
             <div className="cards">{cliConfigs.map(cfg=>{const k=cfg.executable.includes("claude")?"claude":cfg.executable.includes("codex")?"codex":cfg.executable.includes("gemini")?"gemini":"shell";
-              return <button key={k} className="card" onClick={()=>{setSelectedCli(k);setShowCreate(true);}}><span className="card-icon">{CLI_ICONS[k]}</span><span className="card-name">{CLI_LABELS[k]}</span></button>;})}</div>
+              return <button key={k} className="card" onClick={()=>{setSelectedCli(k);setShowCreate({});}}><span className="card-icon">{CLI_ICONS[k]}</span><span className="card-name">{CLI_LABELS[k]}</span></button>;})}</div>
           </div>
         )}
       </main>
 
       {/* ====== 新建弹窗 ====== */}
-      {showCreate && (
+      {showCreate !== false && (
         <div className="md-overlay" onClick={()=>setShowCreate(false)}>
           <div className="md" onClick={e=>e.stopPropagation()}>
             <div className="md-head"><h3>新建会话</h3><button className="md-close" onClick={()=>setShowCreate(false)}>✕</button></div>
@@ -257,13 +329,11 @@ export default function Dashboard() {
             <div className="md-body">
               {historyModalSessions.length===0 && <div className="dir-empty">无历史记录</div>}
               {historyModalSessions.map(ds=>(
-                <div key={ds.id} className="hist-modal-item" onClick={async()=>{
-                  await resumeSession(historyModalDir,ds);
-                  setShowHistoryModal(false);
-                }}>
+                <div key={ds.id} className="hist-modal-item">
                   <span className="hist-m-time">{ds.modified}</span>
-                  <span className="hist-m-sum">{ds.summary||ds.id}</span>
+                  <span className="hist-m-sum" onClick={async()=>{ await resumeSession(historyModalDir,ds); setShowHistoryModal(false); }}>{ds.summary||ds.id}</span>
                   <span className="hist-m-id">{ds.id.slice(0,8)}</span>
+                  <button className="hist-m-new" onClick={e=>{e.stopPropagation();setShowHistoryModal(false);setShowCreate({workingDir:historyModalDir});}}>基于此新建</button>
                 </div>
               ))}
             </div>

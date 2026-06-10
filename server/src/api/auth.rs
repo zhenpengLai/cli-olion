@@ -255,6 +255,16 @@ pub async fn login(
     ))
 }
 
+/// GET /api/auth/me — 返回当前登录用户信息
+pub async fn whoami(
+    user: crate::api::middleware::AuthenticatedUser,
+) -> Json<UserInfo> {
+    Json(UserInfo {
+        id: user.user_id,
+        username: user.username,
+    })
+}
+
 // ==================== 测试 ====================
 
 #[cfg(test)]

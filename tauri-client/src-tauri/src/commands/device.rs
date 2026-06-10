@@ -74,6 +74,61 @@ pub async fn get_server_url(app: AppHandle) -> Result<Option<String>, String> {
     Ok(store.get("server_url").and_then(|v| v.as_str().map(|s| s.to_string())))
 }
 
+/// 清除 token 和用户信息（退出登录）
+#[tauri::command]
+pub async fn clear_token(app: AppHandle) -> Result<(), String> {
+    let store = app
+        .store("device.json")
+        .map_err(|e| format!("Failed to open store: {}", e))?;
+
+    store.delete("token");
+    store.delete("username");
+    store.save().map_err(|e| format!("Failed to save store: {}", e))?;
+    Ok(())
+}
+
+/// 保存用户名
+#[tauri::command]
+pub async fn save_username(app: AppHandle, username: String) -> Result<(), String> {
+    let store = app
+        .store("device.json")
+        .map_err(|e| format!("Failed to open store: {}", e))?;
+    store.set("username", serde_json::Value::String(username));
+    store.save().map_err(|e| format!("Failed to save store: {}", e))?;
+    Ok(())
+}
+
+/// 读取用户名
+#[tauri::command]
+pub async fn get_username(app: AppHandle) -> Result<Option<String>, String> {
+    let store = app
+        .store("device.json")
+        .map_err(|e| format!("Failed to open store: {}", e))?;
+    Ok(store.get("username").and_then(|v| v.as_str().map(|s| s.to_string())))
+}
+
+/// 重命名设备（调用服务端 API）
+#[tauri::command]
+pub async fn rename_device(app: AppHandle, device_id: String, new_name: String) -> Result<(), String> {
+    let server_url = get_server_url(app.clone()).await?.unwrap_or_default();
+    let token = get_token(app).await?.unwrap_or_default();
+
+    let client = reqwest::Client::new();
+    let resp = client
+        .put(format!("{}/api/devices/{}/rename", server_url, device_id))
+        .header("Authorization", format!("Bearer {}", token))
+        .json(&serde_json::json!({"device_name": new_name}))
+        .send()
+        .await
+        .map_err(|e| format!("请求失败: {}", e))?;
+
+    if !resp.status().is_success() {
+        let body = resp.text().await.unwrap_or_default();
+        return Err(format!("重命名失败: {}", body));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     // Tauri commands 的测试需要完整的 Tauri runtime，

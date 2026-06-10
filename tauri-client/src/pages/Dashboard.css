@@ -7,6 +7,7 @@
 .badge { font-size: 11px; padding: 3px 8px; border-radius: 10px; }
 .badge.on { background: rgba(0,212,170,.15); color: var(--accent); }
 .badge.off { background: rgba(160,160,160,.15); color: var(--text-secondary); }
+.badge.pending { background: rgba(255,193,7,.15); color: #ffc107; animation: pulse 1.2s ease-in-out infinite; }
 
 .btn-add { margin: 8px 16px 16px; padding: 12px; background: var(--accent); color: #000; border: none; border-radius: 8px; font-size: 14px; font-weight: 600; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; }
 .add-icon { font-size: 20px; font-weight: 500; }
@@ -23,16 +24,35 @@
 .sess-kill { width: 28px; height: 28px; background: transparent; border: none; color: #666; font-size: 14px; cursor: pointer; border-radius: 6px; flex-shrink:0; opacity:0; display:flex;align-items:center;justify-content:center; }
 .sess-item:hover .sess-kill { opacity:1; }
 .sess-kill:hover { background: rgba(255,71,87,.15); color: var(--danger); }
+.sess-clone { width: 28px; height: 28px; background: transparent; border: none; color: #666; font-size: 13px; cursor: pointer; border-radius: 6px; flex-shrink:0; opacity:0; display:flex;align-items:center;justify-content:center; }
+.sess-item:hover .sess-clone { opacity:1; }
+.sess-clone:hover { background: rgba(0,212,170,.15); color: var(--accent); }
 
-.side-bot { padding: 12px 16px; border-top: 1px solid rgba(255,255,255,.05); }
-.btn-connect { width:100%; padding:10px; background:transparent; color:var(--text-secondary); border:1px solid var(--border); border-radius:6px; font-size:13px; cursor:pointer; }
+.side-bot { padding: 12px 16px; border-top: 1px solid rgba(255,255,255,.05); display:flex; flex-direction:column; gap:6px; }
+.btn-connect { width:100%; padding:10px; background:transparent; color:var(--text-secondary); border:1px solid var(--border); border-radius:6px; font-size:13px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px; transition:all .15s; }
 .btn-connect:hover { border-color:var(--accent); color:var(--accent); }
-.btn-connect.on { border-color:var(--accent); color:var(--accent); }
+.btn-connect.on { border-color:var(--accent); color:var(--accent); background:rgba(0,212,170,.06); }
+.btn-connect.on:hover { background:rgba(255,71,87,.1); border-color:var(--danger); color:var(--danger); }
+.btn-connect.loading { border-color:var(--border); color:var(--text-secondary); cursor:default; opacity:.7; }
+.btn-connect:disabled { cursor:default; }
 .btn-login { border-color: var(--accent); color: var(--accent); }
+.spinner { display:inline-block; width:12px; height:12px; border:2px solid var(--border); border-top-color:var(--accent); border-radius:50%; animation:spin .6s linear infinite; }
+@keyframes spin { to { transform:rotate(360deg); } }
+@keyframes pulse { 0%,100% { opacity:1; } 50% { opacity:.5; } }
 .device-id-bar { display:flex; justify-content:space-between; padding:6px 8px; margin-bottom:4px; border-radius:4px; cursor:pointer; }
 .device-id-bar:hover { background:rgba(0,212,170,.08); }
 .dev-label { font-size:10px; color:var(--text-secondary); text-transform:uppercase; }
 .dev-val { font-size:11px; color:var(--accent); font-family:monospace; cursor:default; }
+
+.conn-status { display:flex; align-items:center; gap:6px; padding:6px 8px; margin-bottom:4px; border-radius:4px; font-size:11px; }
+.conn-status.conn-on { color:var(--accent); }
+.conn-status.conn-off { color:var(--text-secondary); }
+.conn-status.conn-pending { color:#ffc107; }
+.conn-dot { width:8px; height:8px; border-radius:50%; flex-shrink:0; }
+.conn-dot-on { background:var(--accent); box-shadow:0 0 4px var(--accent); }
+.conn-dot-off { background:#666; }
+.conn-dot-pending { background:#ffc107; animation:pulse 1.2s ease-in-out infinite; }
+.conn-label { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 
 /* ====== Main Area ====== */
 .main { flex:1; display:flex; overflow:hidden; }
@@ -76,11 +96,15 @@
 .btn-confirm { padding:10px 24px; background:var(--accent); color:#000; border:none; border-radius:8px; font-size:14px; font-weight:600; cursor:pointer; }
 .btn-confirm:disabled { opacity:.5; cursor:not-allowed; }
 .md-wide { width:600px; }
-.hist-modal-item { display:flex; align-items:center; gap:12px; padding:10px 12px; background:var(--bg-primary); border:1px solid var(--border); border-radius:8px; cursor:pointer; margin-bottom:6px; }
+.hist-modal-item { display:flex; align-items:center; gap:12px; padding:10px 12px; background:var(--bg-primary); border:1px solid var(--border); border-radius:8px; margin-bottom:6px; }
 .hist-modal-item:hover { border-color:var(--accent); }
-.hist-m-time { font-size:11px; color:var(--text-secondary); white-space:nowrap; min-width:100px; }
-.hist-m-sum { flex:1; font-size:13px; color:var(--accent); overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
-.hist-m-id { font-size:10px; color:var(--text-secondary); font-family:monospace; }
+.hist-m-time { font-size:11px; color:var(--text-secondary); white-space:nowrap; min-width:100px; flex-shrink:0; }
+.hist-m-sum { flex:1; font-size:13px; color:var(--accent); overflow:hidden;text-overflow:ellipsis;white-space:nowrap; cursor:pointer; padding:2px 4px; border-radius:4px; }
+.hist-m-sum:hover { background:rgba(0,212,170,.08); }
+.hist-m-id { font-size:10px; color:var(--text-secondary); font-family:monospace; flex-shrink:0; }
+.hist-m-new { padding:4px 10px; background:transparent; color:var(--accent); border:1px solid var(--accent); border-radius:4px; font-size:11px; cursor:pointer; white-space:nowrap; flex-shrink:0; opacity:0; }
+.hist-modal-item:hover .hist-m-new { opacity:1; }
+.hist-m-new:hover { background:rgba(0,212,170,.1); }
 .rename-inp { padding:2px 6px; background:var(--bg-primary); border:1px solid var(--accent); border-radius:4px; color:var(--text-primary); font-size:13px; width:100%; }
 .dir-sess-list { max-height:150px; overflow-y:auto; display:flex; flex-direction:column; gap:4px; }
 .dir-sess-item { display:flex; justify-content:space-between; padding:8px 10px; background:rgba(255,255,255,.03); border:1px solid var(--border); border-radius:6px; color:var(--text-secondary); font-size:12px; cursor:pointer; }
@@ -105,9 +129,32 @@
 .dir-rm-btn:hover { background:rgba(255,71,87,.15); color:var(--danger); }
 .dir-sessions { padding-left:22px; padding-right:12px; }
 .dir-empty { padding:4px 0; font-size:11px; color:var(--text-secondary); }
-.dir-sess { padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px; display:flex; gap:8px; margin-bottom:2px; }
+.dir-sess { padding:4px 8px; border-radius:4px; cursor:pointer; font-size:11px; display:flex; gap:6px; margin-bottom:2px; align-items:center; }
 .dir-sess:hover { background:rgba(0,212,170,.08); }
-.dir-sess-time { color:var(--text-secondary); white-space:nowrap; font-size:10px; }
-.dir-sess-text { color:var(--accent); overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.dir-sess-time { color:var(--text-secondary); white-space:nowrap; font-size:10px; flex-shrink:0; }
+.dir-sess-text { color:var(--accent); overflow:hidden;text-overflow:ellipsis;white-space:nowrap; flex:1; }
+.dir-sess-new { display:none; width:18px;height:18px; background:transparent; color:var(--accent); border:1px solid var(--accent); border-radius:50%; font-size:11px; font-weight:700; cursor:pointer; flex-shrink:0; align-items:center;justify-content:center; line-height:1; padding:0; }
+.dir-sess:hover .dir-sess-new { display:flex; }
+.dir-sess-new:hover { background:rgba(0,212,170,.15); transform:scale(1.15); }
+
+/* Account / Logout */
+.side-account { display:flex; align-items:center; gap:8px; padding:10px 12px; border-bottom:1px solid rgba(255,255,255,.06); }
+.account-icon { font-size:16px; }
+.account-name { font-size:13px; color:var(--text-primary); font-weight:500; }
+
+.side-btn-group { display:flex; gap:6px; flex-wrap:wrap; }
+.btn-logout { background:rgba(255,71,87,.12); color:#ff4757; border:1px solid rgba(255,71,87,.2); }
+.btn-logout:hover { background:rgba(255,71,87,.25); }
+
+/* Device name edit */
+.dev-name-display { display:flex; align-items:center; gap:4px; }
+.dev-edit-btn { width:20px;height:20px; background:transparent; border:none; color:var(--text-secondary); cursor:pointer; font-size:12px; border-radius:4px; opacity:0; display:flex;align-items:center;justify-content:center; }
+.device-id-bar:hover .dev-edit-btn { opacity:1; }
+.dev-edit-btn:hover { background:rgba(255,255,255,.1); color:var(--accent); }
+.dev-name-edit { display:flex; gap:4px; }
+.dev-name-inp { flex:1; padding:4px 6px; background:var(--bg-primary); border:1px solid var(--accent); border-radius:4px; color:var(--text-primary); font-size:12px; }
+.dev-name-ok,.dev-name-cancel { padding:2px 8px; border:none; border-radius:4px; font-size:12px; cursor:pointer; }
+.dev-name-ok { background:var(--accent); color:#000; }
+.dev-name-cancel { background:rgba(255,255,255,.1); color:var(--text-secondary); }
 
 .sess-list { overflow-y:auto; flex-shrink:0; }

@@ -10,6 +10,14 @@ export default function DeviceList() {
   const navigate = useNavigate();
   const serverUrl = localStorage.getItem("serverUrl") || "";
   const token = localStorage.getItem("token") || "";
+  const username = localStorage.getItem("username") || "";
+
+  const handleLogout = () => {
+    localStorage.removeItem("token");
+    localStorage.removeItem("username");
+    localStorage.removeItem("userId");
+    navigate("/login");
+  };
 
   const fetchDevices = useCallback(async () => {
     if (!serverUrl || !token) return;
@@ -23,7 +31,16 @@ export default function DeviceList() {
 
   return (
     <div className="device-list-page">
-      <header className="mobile-header"><h1>我的设备</h1><button className="btn-scan" onClick={() => navigate("/bind")}>+ 绑定</button></header>
+      <header className="mobile-header">
+        <div className="header-left">
+          <h1>我的设备</h1>
+          {username && <span className="header-user">👤 {username}</span>}
+        </div>
+        <div className="header-right">
+          <button className="btn-scan" onClick={() => navigate("/bind")}>+ 绑定</button>
+          <button className="btn-logout-mobile" onClick={handleLogout} title="退出登录">↪</button>
+        </div>
+      </header>
       <div className="device-list">
         {loading && <p className="status-text">加载中...</p>}
         {!loading && devices.length === 0 && <div className="empty-state"><p>暂无绑定设备</p></div>}
