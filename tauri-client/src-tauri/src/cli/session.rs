@@ -9,7 +9,6 @@
 
 use super::process;
 use anyhow::{Context, Result};
-use base64::Engine;
 use chrono::Utc;
 use portable_pty::PtySize;
 use serde::{Deserialize, Serialize};
@@ -20,9 +19,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{broadcast, mpsc, RwLock};
 
-fn b64enc(data: &[u8]) -> String {
-    base64::engine::general_purpose::STANDARD.encode(data)
-}
+const GLOBAL_FRAME_OUTPUT: u8 = 0x01;
+const GLOBAL_FRAME_EXIT: u8 = 0x02;
+const GLOBAL_FRAME_HISTORY: u8 = 0x03;
 
 #[derive(Debug)]
 struct CodexSessionMeta {
@@ -421,7 +420,6 @@ struct CliSession {
     process: process::PtyProcess,
     _reader_handle: tokio::task::JoinHandle<()>,
     info: SessionInfo,
-    output_tx: broadcast::Sender<String>,
     output_buffer: Arc<Mutex<Vec<u8>>>,
     _master: Option<Arc<Mutex<Box<dyn portable_pty::MasterPty + Send>>>>,
 }
@@ -563,9 +561,6 @@ impl CliManager {
             None => self.default_working_dir.lock().unwrap().clone(),
         };
 
-        // 使用 broadcast channel + mpsc 桥接
-        let (output_tx, _output_rx) = broadcast::channel::<String>(256);
-        let bcast_tx = output_tx.clone();
         let global_bcast = self.global_event_tx.clone();
         let out_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
         let out_buf_clone = out_buf.clone();
@@ -598,7 +593,6 @@ impl CliManager {
             process,
             _reader_handle: reader_handle,
             info: info.clone(),
-            output_tx,
             output_buffer: out_buf,
             _master: None,
         };
@@ -608,16 +602,14 @@ impl CliManager {
             .await
             .insert(session_id.clone(), session);
 
-        // 桥接: mpsc(Vec<u8>) → global raw bytes + legacy broadcast(base64) + buffer(raw)
+        // 桥接: mpsc(Vec<u8>) → global raw bytes + bounded history buffer.
         // PTY reader 结束时主动移除 session，避免自然退出后保留 writer/buffer/child。
         let global_sid = session_id.clone();
         let sessions_for_cleanup = self.sessions.clone();
         let cleanup_sid = session_id.clone();
         tokio::spawn(async move {
             while let Some(data) = pty_rx.recv().await {
-                let _ = global_bcast.send((global_sid.clone(), data.clone(), 0x01));
-                // legacy broadcast 发送 base64 (避免 ANSI/String 截断)
-                let _ = bcast_tx.send(b64enc(&data));
+                let _ = global_bcast.send((global_sid.clone(), data.clone(), GLOBAL_FRAME_OUTPUT));
                 if let Ok(mut buf) = out_buf_clone.lock() {
                     buf.extend_from_slice(&data);
                     if buf.len() > 500_000 {
@@ -632,7 +624,7 @@ impl CliManager {
                 .remove(&cleanup_sid)
                 .is_some()
             {
-                let _ = global_bcast.send((global_sid.clone(), Vec::new(), 0x02));
+                let _ = global_bcast.send((global_sid.clone(), Vec::new(), GLOBAL_FRAME_EXIT));
                 tracing::info!("Session {} cleaned up after PTY exit", cleanup_sid);
             }
         });
@@ -653,15 +645,6 @@ impl CliManager {
         Ok(())
     }
 
-    /// 订阅会话输出 — 创建新的 receiver 并启动转发任务
-    pub async fn subscribe_output(&self, session_id: &str) -> Result<broadcast::Receiver<String>> {
-        let sessions = self.sessions.read().await;
-        let session = sessions
-            .get(session_id)
-            .with_context(|| format!("Session not found: {}", session_id))?;
-        Ok(session.output_tx.subscribe())
-    }
-
     /// 列出所有活跃会话
     pub async fn list(&self) -> Vec<SessionInfo> {
         self.sessions
@@ -670,22 +653,6 @@ impl CliManager {
             .values()
             .map(|s| s.info.clone())
             .collect()
-    }
-
-    /// 创建带额外参数的 CLI 会话（用于权限模式等）
-    pub async fn create_with_args(
-        &self,
-        cli_type: &str,
-        working_dir: Option<&Path>,
-        cols: u16,
-        rows: u16,
-        extra_args: Vec<String>,
-    ) -> Result<(String, broadcast::Receiver<String>)> {
-        let session_id = self
-            .create_with_extra_args(cli_type, working_dir, cols, rows, extra_args)
-            .await?;
-        let output_rx = self.subscribe_output(&session_id).await?;
-        Ok((session_id, output_rx))
     }
 
     /// 获取单个会话信息
@@ -812,6 +779,17 @@ impl CliManager {
         Ok(buf.clone())
     }
 
+    /// 通过二进制全局事件回放当前缓冲输出，不走 JSON 响应。
+    pub async fn replay_remote_output(&self, session_id: &str) -> Result<()> {
+        let data = self.read_output(session_id).await?;
+        if !data.is_empty() {
+            let _ = self
+                .global_event_tx
+                .send((session_id.to_string(), data, GLOBAL_FRAME_HISTORY));
+        }
+        Ok(())
+    }
+
     /// 调试: 查看缓冲区大小
     pub async fn debug_buffer_size(&self, session_id: &str) -> Result<usize> {
         let sessions = self.sessions.read().await;
@@ -846,7 +824,6 @@ impl CliManager {
             exit_code: None,
         };
 
-        let (output_tx, _) = broadcast::channel::<String>(256);
         let session = CliSession {
             process: process::PtyProcess {
                 pid,
@@ -855,7 +832,6 @@ impl CliManager {
             },
             _reader_handle: tokio::spawn(async {}),
             info,
-            output_tx,
             output_buffer: out_buf,
             _master: Some(master),
         };
@@ -915,15 +891,6 @@ impl CliManager {
     /// 全局事件广播发送端 (WS客户端订阅此通道)
     pub fn global_event_tx(&self) -> broadcast::Sender<(String, Vec<u8>, u8)> {
         self.global_event_tx.clone()
-    }
-
-    /// 获取会话的 broadcast 发送端（用于添加新的订阅）
-    pub async fn get_output_sender(&self, session_id: &str) -> Option<broadcast::Sender<String>> {
-        self.sessions
-            .read()
-            .await
-            .get(session_id)
-            .map(|s| s.output_tx.clone())
     }
 }
 

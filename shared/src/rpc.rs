@@ -13,6 +13,7 @@
 //! | session/list       | 列出所有会话     | 无                                         | [{id, cli_type, status}] |
 //! | session/approval   | 批准/拒绝操作    | session_id, approved                        | null                   |
 //! | session/resize     | 调整终端尺寸     | session_id, cols, rows                     | null                   |
+//! | session/replay     | 二进制回放终端历史 | session_id                                | null                   |
 
 use serde::{Deserialize, Serialize};
 

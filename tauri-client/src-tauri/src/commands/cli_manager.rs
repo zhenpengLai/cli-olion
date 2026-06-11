@@ -258,7 +258,7 @@ pub async fn list_directory_sessions(
         .await)
 }
 
-/// 兼容旧调用。终端历史大数据由本地二进制流连接建立时自动回放。
+/// 终端历史大数据由本地二进制流连接建立时自动回放。
 #[tauri::command]
 pub async fn replay_session_history(
     state: tauri::State<'_, CliState>,

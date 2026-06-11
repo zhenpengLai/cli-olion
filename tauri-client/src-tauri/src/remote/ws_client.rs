@@ -193,7 +193,7 @@ impl RemoteClient {
                                     continue;
                                 }
                                 // 二进制帧: [1B type][4B sid_len][sid_utf8][4B data_len][raw_bytes]
-                                // type: 0x01=实时输出 0x02=历史回放
+                                // type: 0x01=实时输出 0x03=历史回放
                                 let sid_bytes = sid.as_bytes();
                                 let mut frame = Vec::with_capacity(9 + sid_bytes.len() + data.len());
                                 frame.push(frame_type);

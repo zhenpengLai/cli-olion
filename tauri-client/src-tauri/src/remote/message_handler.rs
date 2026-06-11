@@ -29,9 +29,9 @@ pub async fn handle_command(
         "session/input" => handle_session_input(cli_manager, request).await,
         "session/list" => handle_session_list(cli_manager, request).await,
         "session/resize" => handle_session_resize(cli_manager, request).await,
-        "session/output" => handle_session_output(cli_manager, request).await,
         "session/watch" => handle_session_watch(cli_manager, request).await,
         "session/unwatch" => handle_session_unwatch(cli_manager, request).await,
+        "session/replay" => handle_session_replay(cli_manager, request).await,
         "dir/history" => handle_dir_history(app, request).await,
         "dir/sessions" => handle_dir_sessions(cli_manager, request).await,
         _ => JsonRpcResponse::failure(request.id, JsonRpcError::method_not_found(&request.method)),
@@ -77,6 +77,21 @@ async fn handle_session_unwatch(
 
     cli_manager.unwatch_remote_output(session_id).await;
     JsonRpcResponse::success(request.id, json!(null))
+}
+
+async fn handle_session_replay(
+    cli_manager: &CliManager,
+    request: &JsonRpcRequest,
+) -> JsonRpcResponse {
+    let session_id = match session_id_param(request).await {
+        Ok(session_id) => session_id,
+        Err(resp) => return resp,
+    };
+
+    match cli_manager.replay_remote_output(session_id).await {
+        Ok(()) => JsonRpcResponse::success(request.id, json!(null)),
+        Err(_) => JsonRpcResponse::failure(request.id, JsonRpcError::session_not_found(session_id)),
+    }
 }
 
 fn read_dir_history(app: &AppHandle) -> Result<Vec<String>, String> {
@@ -342,48 +357,6 @@ async fn handle_session_resize(
     }
 }
 
-/// 处理 session/output — 历史走 base64 响应通道, 避免与 global_event_tx 实时流交叠
-/// 参考 ttyd: 历史回放与实时输出分离, 移动端先 reset 终端再写入历史, 最后刷新缓存帧
-async fn handle_session_output(
-    cli_manager: &CliManager,
-    request: &JsonRpcRequest,
-) -> JsonRpcResponse {
-    let params = match &request.params {
-        Some(p) => p,
-        None => {
-            return JsonRpcResponse::failure(
-                request.id,
-                JsonRpcError::invalid_params("Missing params"),
-            )
-        }
-    };
-    let session_id = match params["session_id"].as_str() {
-        Some(s) => s,
-        None => {
-            return JsonRpcResponse::failure(
-                request.id,
-                JsonRpcError::invalid_params("Missing session_id"),
-            )
-        }
-    };
-    match cli_manager.read_output(session_id).await {
-        Ok(data) => {
-            let total = data.len();
-            let b64 = base64_encode(&data);
-            tracing::info!(
-                "session/output {} returned {} bytes (base64)",
-                session_id,
-                total
-            );
-            JsonRpcResponse::success(request.id, json!({"data": b64, "total_bytes": total}))
-        }
-        Err(e) => {
-            tracing::warn!("session/output {} failed: {:?}", session_id, e);
-            JsonRpcResponse::failure(request.id, JsonRpcError::session_not_found(session_id))
-        }
-    }
-}
-
 /// 处理 dir/sessions — 列出目录下的历史会话
 async fn handle_dir_sessions(
     cli_manager: &CliManager,
@@ -427,11 +400,6 @@ async fn handle_dir_sessions(
         })
         .collect();
     JsonRpcResponse::success(request.id, json!(result))
-}
-
-fn base64_encode(data: &[u8]) -> String {
-    use base64::Engine;
-    base64::engine::general_purpose::STANDARD.encode(data)
 }
 
 #[cfg(test)]

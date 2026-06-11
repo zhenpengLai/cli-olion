@@ -283,7 +283,7 @@ export default function Dashboard() {
             const currentRemote = activeRemoteRef.current;
             if (!currentRemote || frame.length < 9) return;
             const frameType = frame[0];
-            if (frameType !== 0x01 && frameType !== 0x02) return;
+            if (frameType !== 0x01 && frameType !== 0x03) return;
             const sidLen = readFrameU32(frame, 1);
             const sidStart = 5;
             const sidEnd = sidStart + sidLen;
@@ -412,6 +412,7 @@ export default function Dashboard() {
     termRef.current = term;
     if (currentRemote) {
       sendRemoteCommand(currentRemote.device_id, "session/watch", {session_id:currentRemote.id});
+      sendRemoteCommand(currentRemote.device_id, "session/replay", {session_id:currentRemote.id});
     } else if (currentLan) {
       invoke("lan_watch_session", { peerId: currentLan.peer_id, sessionId: currentLan.id }).catch(()=>{});
       invoke("lan_replay_session_history", { peerId: currentLan.peer_id, sessionId: currentLan.id }).catch(()=>{});

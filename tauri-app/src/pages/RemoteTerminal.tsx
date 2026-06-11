@@ -63,7 +63,6 @@ export default function RemoteTerminal() {
   const historyPendingRef = useRef(false);
   const pendingFramesRef = useRef<Uint8Array[]>([]);
   const pendingFrameBytesRef = useRef(0);
-  const historyReqIdRef = useRef(0);
   const sessionListReqIdRef = useRef(0);
   const tokenStatsRef = useRef<TokenStats>({ input:0, output:0 });
   const tokenStatsRafRef = useRef<number | null>(null);
@@ -149,11 +148,24 @@ export default function RemoteTerminal() {
         if (e.data.byteLength < 9 + sidLen) return;
         const sid = new TextDecoder().decode(new Uint8Array(e.data, 5, sidLen));
         if (sid !== activeSid) return;
-        if (frameType === 0x03) { termRef.current?.write('\x1b[2J\x1b[3J'); return; }
         const dataOff = 5 + sidLen;
         const dataLen = view.getUint32(dataOff);
         if (e.data.byteLength < dataOff + 4 + dataLen) return;
         const rawData = new Uint8Array(e.data, dataOff + 4, dataLen);
+        if (frameType === 0x03) {
+          const term = termRef.current;
+          const enqueue = enqueueRef.current;
+          const flushRaf = flushRafRef.current;
+          if (!term) return;
+          term.write('\x1b[2J\x1b[H');
+          addOutputTokens(rawData);
+          enqueue(rawData);
+          for (const frame of pendingFramesRef.current) { addOutputTokens(frame); enqueue(frame); }
+          clearHistoryPending();
+          flushRaf();
+          term.scrollToBottom();
+          return;
+        }
         if (historyPendingRef.current) {
           pendingFramesRef.current.push(rawData);
           pendingFrameBytesRef.current += rawData.byteLength;
@@ -170,7 +182,7 @@ export default function RemoteTerminal() {
         enqueueRef.current(rawData);
         return;
       }
-      // 文本消息: JSON 控制 / 历史响应
+      // 文本消息: JSON 控制
       try {
         const m = JSON.parse(e.data);
         if (m.type !== "response" || !m.payload) return;
@@ -180,24 +192,6 @@ export default function RemoteTerminal() {
           const s = m.payload.result.find((x:SessionInfo) => x.id === activeSid);
           if (s) { setCliType(s.cli_type); setWorkingDir(s.working_dir); }
           return;
-        }
-
-        // 历史响应
-        if (m.payload.id === historyReqIdRef.current && m.payload.result?.data) {
-          const term = termRef.current;
-          const enqueue = enqueueRef.current;
-          const flushRaf = flushRafRef.current;
-          if (!term) return;
-          const bin = atob(m.payload.result.data);
-          const hist = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) hist[i] = bin.charCodeAt(i);
-          term.write('\x1b[2J\x1b[H');
-          addOutputTokens(hist);
-          enqueue(hist);
-          for (const frame of pendingFramesRef.current) { addOutputTokens(frame); enqueue(frame); }
-          clearHistoryPending();
-          flushRaf();
-          term.scrollToBottom();
         }
       } catch {}
     };
@@ -214,11 +208,10 @@ export default function RemoteTerminal() {
         historyTimeoutRef.current = window.setTimeout(() => {
           historyTimeoutRef.current = null;
           const reqId = Date.now();
-          historyReqIdRef.current = reqId;
           historyPendingRef.current = true;
           pendingFramesRef.current = [];
           pendingFrameBytesRef.current = 0;
-          send({type:"command",target_device:deviceId,request_id:`rh${reqId}`,id:reqId,method:"session/output",params:{session_id:activeSid}});
+          send({type:"command",target_device:deviceId,request_id:`rh${reqId}`,id:reqId,method:"session/replay",params:{session_id:activeSid}});
           historyTimeoutRef.current = window.setTimeout(() => {
             clearHistoryPending();
           }, HISTORY_RESPONSE_TIMEOUT_MS);
