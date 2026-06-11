@@ -202,6 +202,168 @@ fn is_codex_placeholder_summary(summary: &str, session_id: &str) -> bool {
         || summary.eq_ignore_ascii_case(&format!("Codex {}", short_id))
 }
 
+fn list_claude_directory_sessions_blocking(dir: &str) -> Vec<DirectorySession> {
+    let mut results = Vec::new();
+    let home = dirs_next::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+    let sessions_base = home.join(".claude").join("projects");
+
+    let encoded: String = dir
+        .chars()
+        .map(|c| if c.is_alphanumeric() { c } else { '-' })
+        .collect();
+    let encoded: String = encoded.chars().fold(String::new(), |mut acc, c| {
+        if c == '-' && acc.ends_with('-') {
+            acc
+        } else {
+            acc.push(c);
+            acc
+        }
+    });
+
+    tracing::info!(
+        "Looking for sessions in: {}/{}",
+        sessions_base.display(),
+        encoded
+    );
+
+    for candidate in [
+        encoded.clone(),
+        format!("-{}", encoded),
+        dir.to_string().replace([':', '/', '\\'], "-"),
+    ] {
+        let sessions_dir = sessions_base.join(&candidate);
+        if sessions_dir.exists() {
+            if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.extension().map_or(false, |e| e == "jsonl") {
+                        if let Some(stem) = path.file_stem() {
+                            let sid = stem.to_string_lossy().to_string();
+                            let modified = path
+                                .metadata()
+                                .ok()
+                                .and_then(|m| m.modified().ok())
+                                .map(format_system_time)
+                                .unwrap_or_default();
+                            let summary = std::fs::read_to_string(&path)
+                                .ok()
+                                .and_then(|content| {
+                                    content
+                                        .lines()
+                                        .filter_map(|line| {
+                                            serde_json::from_str::<serde_json::Value>(line).ok()
+                                        })
+                                        .find(|v| {
+                                            v.get("type").and_then(|t| t.as_str()) == Some("user")
+                                        })
+                                        .and_then(|v| v.get("message").cloned())
+                                        .map(|msg| {
+                                            msg.get("content")
+                                                .map(|c| {
+                                                    if let Some(arr) = c.as_array() {
+                                                        arr.iter()
+                                                            .filter_map(|item| {
+                                                                item.get("text")
+                                                                    .and_then(|t| t.as_str())
+                                                            })
+                                                            .collect::<Vec<_>>()
+                                                            .join(" ")
+                                                    } else {
+                                                        c.as_str().unwrap_or("").to_string()
+                                                    }
+                                                })
+                                                .unwrap_or_else(|| "[No content]".to_string())
+                                        })
+                                })
+                                .unwrap_or_else(|| {
+                                    format!("Session {}", sid.chars().take(8).collect::<String>())
+                                });
+
+                            let summary = truncate_summary(&summary, 80);
+                            results.push(DirectorySession {
+                                id: sid,
+                                modified,
+                                summary,
+                                cli_type: "claude".into(),
+                            });
+                        }
+                    }
+                }
+            }
+            break;
+        }
+    }
+
+    results.sort_by(|a, b| b.modified.cmp(&a.modified));
+    results.truncate(50);
+    results
+}
+
+fn list_codex_directory_sessions_blocking(dir: &str) -> Vec<DirectorySession> {
+    let mut results = Vec::new();
+    let codex_home = std::env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| dirs_next::home_dir().map(|home| home.join(".codex")))
+        .unwrap_or_else(|| PathBuf::from(".codex"));
+    let sessions_base = codex_home.join("sessions");
+    let index = read_codex_session_index(&codex_home);
+
+    if !sessions_base.exists() {
+        return results;
+    }
+
+    let target_dir = normalize_path_for_compare(Path::new(dir));
+    let mut stack = vec![sessions_base];
+    while let Some(path) = stack.pop() {
+        let entries = match std::fs::read_dir(&path) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if !path.extension().is_some_and(|ext| ext == "jsonl") {
+                continue;
+            }
+
+            let Some(meta) = read_codex_session_meta(&path) else {
+                continue;
+            };
+            if normalize_path_for_compare(Path::new(&meta.cwd)) != target_dir {
+                continue;
+            }
+
+            let modified = path
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .map(format_system_time)
+                .unwrap_or_default();
+            let summary = index
+                .get(&meta.id)
+                .filter(|summary| !is_codex_placeholder_summary(summary, &meta.id))
+                .cloned()
+                .or_else(|| read_codex_session_summary(&path))
+                .unwrap_or_else(|| "未命名历史会话".to_string());
+            let summary = truncate_summary(&summary, 80);
+
+            results.push(DirectorySession {
+                id: meta.id,
+                modified,
+                summary,
+                cli_type: "codex".into(),
+            });
+        }
+    }
+
+    results.sort_by(|a, b| b.modified.cmp(&a.modified));
+    results.truncate(50);
+    results
+}
+
 /// 目录下的历史会话
 #[derive(Debug, Clone, Serialize)]
 pub struct DirectorySession {
@@ -732,183 +894,18 @@ impl CliManager {
 
     /// 列出指定目录下的 Claude Code 历史会话
     async fn list_claude_directory_sessions(&self, dir: &str) -> Vec<DirectorySession> {
-        let mut results = Vec::new();
-        let home = dirs_next::home_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
-        let sessions_base = home.join(".claude").join("projects");
-
-        // Claude Code 编码路径: 字母数字保留, 其他全部替换为 -
-        let encoded: String = dir
-            .chars()
-            .map(|c| if c.is_alphanumeric() { c } else { '-' })
-            .collect();
-        // 合并连续 -
-        let encoded: String = encoded.chars().fold(String::new(), |mut acc, c| {
-            if c == '-' && acc.ends_with('-') {
-                acc
-            } else {
-                acc.push(c);
-                acc
-            }
-        });
-
-        tracing::info!(
-            "Looking for sessions in: {}/{}",
-            sessions_base.display(),
-            encoded
-        );
-
-        // 尝试多种编码
-        for candidate in [
-            encoded.clone(),
-            format!("-{}", encoded),
-            dir.to_string().replace([':', '/', '\\'], "-"),
-        ] {
-            let sessions_dir = sessions_base.join(&candidate);
-            if sessions_dir.exists() {
-                if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
-                    for entry in entries.flatten() {
-                        let path = entry.path();
-                        if path.extension().map_or(false, |e| e == "jsonl") {
-                            if let Some(stem) = path.file_stem() {
-                                let sid = stem.to_string_lossy().to_string();
-                                let modified = path
-                                    .metadata()
-                                    .ok()
-                                    .and_then(|m| m.modified().ok())
-                                    .map(|t| {
-                                        let d = t
-                                            .duration_since(std::time::UNIX_EPOCH)
-                                            .unwrap_or_default();
-                                        chrono::DateTime::from_timestamp(d.as_secs() as i64, 0)
-                                            .unwrap_or_default()
-                                            .format("%Y-%m-%d %H:%M")
-                                            .to_string()
-                                    })
-                                    .unwrap_or_default();
-                                // 解析 JSONL: 提取第一个 user 消息作为会话名称
-                                let summary = std::fs::read_to_string(&path)
-                                    .ok()
-                                    .and_then(|content| {
-                                        // 找第一条 type=user 的消息作为会话标题
-                                        content
-                                            .lines()
-                                            .filter_map(|line| {
-                                                serde_json::from_str::<serde_json::Value>(line).ok()
-                                            })
-                                            .find(|v| {
-                                                v.get("type").and_then(|t| t.as_str())
-                                                    == Some("user")
-                                            })
-                                            .and_then(|v| v.get("message").cloned())
-                                            .map(|msg| {
-                                                msg.get("content")
-                                                    .map(|c| {
-                                                        if let Some(arr) = c.as_array() {
-                                                            arr.iter()
-                                                                .filter_map(|item| {
-                                                                    item.get("text")
-                                                                        .and_then(|t| t.as_str())
-                                                                })
-                                                                .collect::<Vec<_>>()
-                                                                .join(" ")
-                                                        } else {
-                                                            c.as_str().unwrap_or("").to_string()
-                                                        }
-                                                    })
-                                                    .unwrap_or_else(|| "[No content]".to_string())
-                                            })
-                                    })
-                                    .unwrap_or_else(|| {
-                                        format!(
-                                            "Session {}",
-                                            sid.chars().take(8).collect::<String>()
-                                        )
-                                    });
-
-                                let summary = truncate_summary(&summary, 80);
-                                results.push(DirectorySession {
-                                    id: sid,
-                                    modified,
-                                    summary,
-                                    cli_type: "claude".into(),
-                                });
-                            }
-                        }
-                    }
-                }
-                break; // 找到匹配的目录就停止尝试
-            }
-        }
-
-        results.sort_by(|a, b| b.modified.cmp(&a.modified));
-        results.truncate(50);
-        results
+        let dir = dir.to_string();
+        tokio::task::spawn_blocking(move || list_claude_directory_sessions_blocking(&dir))
+            .await
+            .unwrap_or_default()
     }
 
     /// 列出指定目录下的 Codex CLI 历史会话。
     async fn list_codex_directory_sessions(&self, dir: &str) -> Vec<DirectorySession> {
-        let mut results = Vec::new();
-        let codex_home = std::env::var_os("CODEX_HOME")
-            .map(PathBuf::from)
-            .or_else(|| dirs_next::home_dir().map(|home| home.join(".codex")))
-            .unwrap_or_else(|| PathBuf::from(".codex"));
-        let sessions_base = codex_home.join("sessions");
-        let index = read_codex_session_index(&codex_home);
-
-        if !sessions_base.exists() {
-            return results;
-        }
-
-        let target_dir = normalize_path_for_compare(Path::new(dir));
-        let mut stack = vec![sessions_base];
-        while let Some(path) = stack.pop() {
-            let entries = match std::fs::read_dir(&path) {
-                Ok(entries) => entries,
-                Err(_) => continue,
-            };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_dir() {
-                    stack.push(path);
-                    continue;
-                }
-                if !path.extension().is_some_and(|ext| ext == "jsonl") {
-                    continue;
-                }
-
-                let Some(meta) = read_codex_session_meta(&path) else {
-                    continue;
-                };
-                if normalize_path_for_compare(Path::new(&meta.cwd)) != target_dir {
-                    continue;
-                }
-
-                let modified = path
-                    .metadata()
-                    .ok()
-                    .and_then(|m| m.modified().ok())
-                    .map(format_system_time)
-                    .unwrap_or_default();
-                let summary = index
-                    .get(&meta.id)
-                    .filter(|summary| !is_codex_placeholder_summary(summary, &meta.id))
-                    .cloned()
-                    .or_else(|| read_codex_session_summary(&path))
-                    .unwrap_or_else(|| "未命名历史会话".to_string());
-                let summary = truncate_summary(&summary, 80);
-
-                results.push(DirectorySession {
-                    id: meta.id,
-                    modified,
-                    summary,
-                    cli_type: "codex".into(),
-                });
-            }
-        }
-
-        results.sort_by(|a, b| b.modified.cmp(&a.modified));
-        results.truncate(50);
-        results
+        let dir = dir.to_string();
+        tokio::task::spawn_blocking(move || list_codex_directory_sessions_blocking(&dir))
+            .await
+            .unwrap_or_default()
     }
 
     /// 全局事件广播发送端 (WS客户端订阅此通道)
