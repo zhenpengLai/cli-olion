@@ -16,6 +16,8 @@ a release.
   internet controlled terminal operation.
 - Added a remote controller desktop mode for logging in and controlling other
   devices on the same account.
+- Added an offline desktop mode, a mode selector dropdown, mode-specific
+  settings dialog, and disconnect prompts for LAN and remote control sessions.
 
 ### Performance
 
