@@ -131,6 +131,10 @@ async fn run() -> Result<()> {
         )
         .route("/ws/app", get(websocket::app_handler::app_ws_handler))
         .layer(cors)
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            api::security::rate_limit,
+        ))
         .layer(middleware::from_fn(api::security::request_logger))
         .with_state(state);
 

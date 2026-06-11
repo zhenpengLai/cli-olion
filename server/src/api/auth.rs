@@ -124,6 +124,20 @@ fn validate_username(username: &str) -> Result<(), String> {
     Ok(())
 }
 
+async fn hash_password(password: String) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || hash(password, DEFAULT_COST))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+async fn verify_password(password: String, password_hash: String) -> Result<bool, String> {
+    tokio::task::spawn_blocking(move || verify(password, &password_hash))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
 /// POST /api/auth/register
 pub async fn register(
     State(state): State<Arc<AppState>>,
@@ -164,7 +178,7 @@ pub async fn register(
     }
 
     // 哈希密码
-    let password_hash = hash(&req.password, DEFAULT_COST).map_err(|e| {
+    let password_hash = hash_password(req.password.clone()).await.map_err(|e| {
         tracing::error!("Bcrypt error: {:?}", e);
         (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -241,7 +255,9 @@ pub async fn login(
     };
 
     // 验证密码
-    let valid = verify(&req.password, &user_row.password_hash).unwrap_or(false);
+    let valid = verify_password(req.password.clone(), user_row.password_hash.clone())
+        .await
+        .unwrap_or(false);
     if !valid {
         return Err((
             StatusCode::UNAUTHORIZED,

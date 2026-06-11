@@ -5,7 +5,7 @@
 //! - 输入大小验证
 
 use axum::{
-    extract::Request,
+    extract::{Request, State},
     http::StatusCode,
     middleware::Next,
     response::{IntoResponse, Response},
@@ -14,6 +14,8 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
+
+use crate::AppState;
 
 /// 速率限制状态
 #[derive(Clone)]
@@ -84,6 +86,37 @@ impl IntoResponse for AppRateLimitError {
             .insert("Retry-After", self.retry_after.to_string().parse().unwrap());
         resp
     }
+}
+
+/// 基于请求路径和客户端地址做粗粒度限流。
+pub async fn rate_limit(
+    State(state): State<Arc<AppState>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let key = rate_limit_key(&request);
+    match state.rate_limiter.check(&key).await {
+        Ok(()) => next.run(request).await,
+        Err(err) => err.into_response(),
+    }
+}
+
+fn rate_limit_key(request: &Request) -> String {
+    let ip = request
+        .headers()
+        .get("x-forwarded-for")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            request
+                .headers()
+                .get("x-real-ip")
+                .and_then(|value| value.to_str().ok())
+        })
+        .unwrap_or("unknown");
+    format!("{}:{}:{}", request.method(), request.uri().path(), ip)
 }
 
 /// 请求日志中间件
@@ -165,5 +198,17 @@ mod tests {
         // Bob 不受影响
         assert!(limiter.check("bob").await.is_ok());
         assert!(limiter.check("bob").await.is_ok());
+    }
+
+    #[test]
+    fn test_rate_limit_key_uses_forwarded_for() {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/api/auth/login")
+            .header("x-forwarded-for", "203.0.113.10, 10.0.0.1")
+            .body(axum::body::Body::empty())
+            .unwrap();
+
+        assert_eq!(rate_limit_key(&req), "POST:/api/auth/login:203.0.113.10");
     }
 }
