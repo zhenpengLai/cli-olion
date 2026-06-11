@@ -257,7 +257,12 @@ impl RemoteClient {
 
                                 // 通过 command_tx 发送响应 (由发送任务转发到 WS)
                                 let resp_msg = OuterMessage::response(&request_id, response);
-                                let _ = command_tx.send(resp_msg).await;
+                                if let Err(e) = command_tx.try_send(resp_msg) {
+                                    tracing::warn!(
+                                        "Dropping command response because send queue is full or closed: {}",
+                                        e
+                                    );
+                                }
                             }
                             Ok(other) => {
                                 tracing::debug!("Received message: {:?}", other);

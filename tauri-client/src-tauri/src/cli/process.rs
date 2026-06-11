@@ -203,15 +203,24 @@ pub fn spawn_pty(
                 }
                 Ok(n) => {
                     total_bytes += n;
-                    tracing::info!(
+                    tracing::trace!(
                         "PTY read {} bytes (total: {}) for pid {}",
                         n,
                         total_bytes,
                         pid
                     );
-                    if output_tx.blocking_send(buf[..n].to_vec()).is_err() {
-                        tracing::warn!("PTY output channel closed for pid {}", pid);
-                        break;
+                    match output_tx.try_send(buf[..n].to_vec()) {
+                        Ok(()) => {}
+                        Err(mpsc::error::TrySendError::Full(_)) => {
+                            tracing::warn!(
+                                "Dropping PTY output for pid {} because channel is full",
+                                pid
+                            );
+                        }
+                        Err(mpsc::error::TrySendError::Closed(_)) => {
+                            tracing::warn!("PTY output channel closed for pid {}", pid);
+                            break;
+                        }
                     }
                 }
                 Err(e) => {
