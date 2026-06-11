@@ -36,3 +36,5 @@ a release.
   Rust library target a distinct crate name.
 - Fixed Codex/Claude terminal cursor drift after UI refreshes by preserving
   raw PTY line endings and forcing terminal viewport redraws after resize.
+- Fixed tauri-app Windows release PDB target-name collision by giving the Rust
+  library target a distinct crate name.
