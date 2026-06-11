@@ -13,6 +13,19 @@ export default defineConfig(async () => ({
     },
   },
   clearScreen: false,
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (id.includes("@xterm")) return "vendor-xterm";
+          if (id.includes("@tauri-apps")) return "vendor-tauri";
+          if (id.includes("qrcode")) return "vendor-qrcode";
+          if (id.includes("react") || id.includes("scheduler")) return "vendor-react";
+        },
+      },
+    },
+  },
   server: {
     port: 1422,
     strictPort: true,

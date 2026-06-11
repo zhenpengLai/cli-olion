@@ -21,6 +21,8 @@ a release.
 
 ### Performance
 
+- Split desktop and controller frontend vendor bundles so xterm, Tauri APIs,
+  and React dependencies no longer inflate the main Vite JavaScript chunk.
 - Changed LAN terminal output and history transport to WebSocket binary frames
   to avoid large JSON/base64 parsing between machines.
 - Changed local terminal output and history replay to Tauri IPC channels with
