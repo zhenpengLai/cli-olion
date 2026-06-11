@@ -241,8 +241,10 @@ export default function Dashboard() {
     <div className="dash">
       {/* ====== 左侧栏 ====== */}
       <aside className="side">
-        <div className="side-top"><h1 className="logo">CLI Remote</h1></div>
-        <button className="btn-add" onClick={()=>setShowCreate({})}><span className="add-icon">+</span> 新建会话</button>
+        <div className="side-top">
+          <img className="brand-logo" src="/logo.svg" alt="" />
+          <h1 className="logo">CLI Remote</h1>
+        </div>
 
         {/* 活跃会话 */}
         <div className="sess-list">
@@ -333,9 +335,7 @@ export default function Dashboard() {
       <main className="main">
         <nav className="top-nav">
           <div className="nav-left">
-            <button className="nav-tab active">CLI</button>
             <button className="nav-tab" onClick={()=>setShowCreate({})}>新建</button>
-            <button className="nav-tab" onClick={loadHistory}>文件夹</button>
           </div>
           <div className="nav-right">
             {!hasRemote ? (

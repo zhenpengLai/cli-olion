@@ -21,5 +21,9 @@ Thumbs.db
 .env
 .env.local
 
+# Local runtime data
+data/*.db
+data/*.db-*
+
 # Claude
 .claude/
