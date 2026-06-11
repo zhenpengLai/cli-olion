@@ -15,6 +15,9 @@ const CLI_LABELS: Record<string,string> = {
   shell: "Shell",
 };
 
+const HISTORY_RESPONSE_TIMEOUT_MS = 8000;
+const MAX_PENDING_FRAME_BYTES = 1_000_000;
+
 const ANSI_RE = /\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))/g;
 
 function stripTerminalControls(text:string) {
@@ -59,6 +62,7 @@ export default function RemoteTerminal() {
 
   const historyPendingRef = useRef(false);
   const pendingFramesRef = useRef<Uint8Array[]>([]);
+  const pendingFrameBytesRef = useRef(0);
   const historyReqIdRef = useRef(0);
   const sessionListReqIdRef = useRef(0);
   const tokenStatsRef = useRef<TokenStats>({ input:0, output:0 });
@@ -117,6 +121,16 @@ export default function RemoteTerminal() {
     if (codexEnterTimeoutRef.current !== null) window.clearTimeout(codexEnterTimeoutRef.current);
   }, []);
 
+  const clearHistoryPending = useCallback(() => {
+    historyPendingRef.current = false;
+    pendingFramesRef.current = [];
+    pendingFrameBytesRef.current = 0;
+    if (historyTimeoutRef.current !== null) {
+      window.clearTimeout(historyTimeoutRef.current);
+      historyTimeoutRef.current = null;
+    }
+  }, []);
+
   // WebSocket + onmessage (在 WS 创建时立即设置, 避免消息丢失)
   useEffect(() => {
     if (!deviceId||!serverUrl||!token) return;
@@ -142,6 +156,14 @@ export default function RemoteTerminal() {
         const rawData = new Uint8Array(e.data, dataOff + 4, dataLen);
         if (historyPendingRef.current) {
           pendingFramesRef.current.push(rawData);
+          pendingFrameBytesRef.current += rawData.byteLength;
+          while (
+            pendingFrameBytesRef.current > MAX_PENDING_FRAME_BYTES &&
+            pendingFramesRef.current.length > 0
+          ) {
+            const dropped = pendingFramesRef.current.shift();
+            pendingFrameBytesRef.current -= dropped?.byteLength || 0;
+          }
           return;
         }
         addOutputTokens(rawData);
@@ -173,8 +195,7 @@ export default function RemoteTerminal() {
           addOutputTokens(hist);
           enqueue(hist);
           for (const frame of pendingFramesRef.current) { addOutputTokens(frame); enqueue(frame); }
-          pendingFramesRef.current = [];
-          historyPendingRef.current = false;
+          clearHistoryPending();
           flushRaf();
           term.scrollToBottom();
         }
@@ -196,25 +217,24 @@ export default function RemoteTerminal() {
           historyReqIdRef.current = reqId;
           historyPendingRef.current = true;
           pendingFramesRef.current = [];
+          pendingFrameBytesRef.current = 0;
           send({type:"command",target_device:deviceId,request_id:`rh${reqId}`,id:reqId,method:"session/output",params:{session_id:activeSid}});
+          historyTimeoutRef.current = window.setTimeout(() => {
+            clearHistoryPending();
+          }, HISTORY_RESPONSE_TIMEOUT_MS);
         }, 150);
       }
     };
     ws.onclose = () => setConnected(false);
     wsRef.current = ws;
     return () => {
-      if (historyTimeoutRef.current !== null) {
-        window.clearTimeout(historyTimeoutRef.current);
-        historyTimeoutRef.current = null;
-      }
-      historyPendingRef.current = false;
-      pendingFramesRef.current = [];
+      clearHistoryPending();
       if (activeSid) {
         sendSessionCommand("session/unwatch", { session_id: activeSid });
       }
       ws.close();
     };
-  }, [deviceId, serverUrl, token, activeSid, send, addOutputTokens, sendSessionCommand]);
+  }, [deviceId, serverUrl, token, activeSid, send, addOutputTokens, sendSessionCommand, clearHistoryPending]);
 
   // xterm — 固定 cols/rows = PTY, 不用 FitAddon, 不用 ResizeObserver, 不被容器尺寸影响
   useEffect(() => {
