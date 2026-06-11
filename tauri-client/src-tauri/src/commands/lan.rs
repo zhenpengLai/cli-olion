@@ -241,6 +241,8 @@ pub async fn stop_lan_host(lan_state: tauri::State<'_, LanState>) -> Result<LanH
         handle.abort();
     }
     host.peers.write().await.clear();
+    lan_state.pending.lock().await.clear();
+    lan_state.streams.write().await.clear();
     host.status = LanHostStatus::Stopped;
     host.bind_addr = None;
     host.access_code = None;
@@ -270,6 +272,8 @@ pub async fn connect_lan_client(
             handle.abort();
         }
         host.peers.write().await.clear();
+        lan_state.pending.lock().await.clear();
+        lan_state.streams.write().await.clear();
         host.status = LanHostStatus::Stopped;
         host.bind_addr = None;
         host.access_code = None;
@@ -565,6 +569,7 @@ async fn handle_lan_peer(socket: WebSocket, params: LanConnectParams, state: Lan
             }
         }
         pending_peers.write().await.remove(&peer_for_recv);
+        remove_lan_peer_pending(&pending_responses, &peer_for_recv).await;
         remove_lan_peer_streams(&stream_channels, &peer_for_recv).await;
         let _ = app.emit("lan-peers-changed", ());
     });
@@ -578,6 +583,8 @@ async fn handle_lan_peer(socket: WebSocket, params: LanConnectParams, state: Lan
         }
     }
     state.peers.write().await.remove(&peer_id);
+    remove_lan_peer_pending(&state.pending, &peer_id).await;
+    remove_lan_peer_streams(&state.streams, &peer_id).await;
     let _ = state.app.emit("lan-peers-changed", ());
 }
 
@@ -791,6 +798,17 @@ async fn remove_lan_peer_streams(
     let prefix = format!("{}:", peer_id);
     streams
         .write()
+        .await
+        .retain(|key, _| !key.starts_with(&prefix));
+}
+
+async fn remove_lan_peer_pending(
+    pending: &Arc<Mutex<HashMap<String, oneshot::Sender<JsonRpcResponse>>>>,
+    peer_id: &str,
+) {
+    let prefix = format!("{}:", peer_id);
+    pending
+        .lock()
         .await
         .retain(|key, _| !key.starts_with(&prefix));
 }

@@ -384,15 +384,30 @@ export default function Dashboard() {
       else if (currentLan) invoke("lan_send_input",{peerId:currentLan.peer_id,sessionId:currentLan.id,data:d}).catch(()=>{});
       else invoke("send_input",{sessionId:currentLocalId,data:d}).catch(()=>{});
     });
+    let disposed = false;
     let detachStream: (()=>void)|undefined;
     let unlistenExit: (()=>void)|undefined;
+    const attachStream = (promise: Promise<()=>void>) => {
+      promise
+        .then(detach => {
+          if (disposed) {
+            detach();
+          } else {
+            detachStream = detach;
+          }
+        })
+        .catch(()=>{});
+    };
     if (currentRemote) {
       // Remote controller output arrives through /ws/app binary frames.
     } else if (currentLan) {
-      attachLanTerminalStream(currentLan.peer_id, currentLan.id, term).then(f=>{detachStream=f;}).catch(()=>{});
+      attachStream(attachLanTerminalStream(currentLan.peer_id, currentLan.id, term));
     } else if (currentLocalId) {
-      attachLocalTerminalStream(currentLocalId, term).then(f=>{detachStream=f;}).catch(()=>{});
-      listen<number>(`pty:exit:${currentLocalId}`,_=>{ term.writeln("\n\x1b[90m[进程已退出]\x1b[0m"); }).then(f=>{unlistenExit=f;});
+      attachStream(attachLocalTerminalStream(currentLocalId, term));
+      listen<number>(`pty:exit:${currentLocalId}`,_=>{ term.writeln("\n\x1b[90m[进程已退出]\x1b[0m"); }).then(f=>{
+        if (disposed) f();
+        else unlistenExit=f;
+      });
     }
     termRef.current = term;
     if (currentRemote) {
@@ -404,6 +419,7 @@ export default function Dashboard() {
       // Local history is replayed automatically by the binary terminal stream.
     }
     return () => {
+      disposed = true;
       resizeObserver.disconnect();
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
       detachStream?.();

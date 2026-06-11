@@ -25,3 +25,8 @@ a release.
   to avoid large JSON/base64 parsing between machines.
 - Changed local terminal output and history replay to Tauri IPC channels with
   raw binary frames so large PTY payloads no longer pass through JSON events.
+
+### Fixed
+
+- Fixed tauri-client terminal stream cleanup paths to avoid stale local or LAN
+  stream subscriptions after rapid session switches or LAN peer disconnects.
