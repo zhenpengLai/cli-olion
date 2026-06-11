@@ -9,6 +9,7 @@ dist/
 *.tsbuildinfo
 
 # IDE (individual user settings)
+.vscode/
 .idea/
 *.swp
 *.swo
@@ -27,3 +28,6 @@ data/*.db-*
 
 # Claude
 .claude/
+
+# Codex local project state
+.codex/
