@@ -76,6 +76,9 @@
 .nav-left,.nav-right { display:flex; align-items:center; gap:8px; min-width:0; }
 .nav-tab { height:32px; padding:0 12px; background:transparent; border:1px solid transparent; border-radius:6px; color:var(--text-secondary); font-size:13px; cursor:pointer; }
 .nav-tab:hover,.nav-tab.active { color:var(--accent); border-color:rgba(0,212,170,.35); background:rgba(0,212,170,.06); }
+.mode-tabs { display:flex; align-items:center; gap:2px; padding:3px; background:rgba(255,255,255,.035); border:1px solid var(--border); border-radius:8px; }
+.mode-tab { height:26px; padding:0 10px; border:1px solid transparent; border-radius:6px; background:transparent; color:var(--text-secondary); font-size:12px; cursor:pointer; white-space:nowrap; }
+.mode-tab:hover,.mode-tab.active { color:var(--accent); background:rgba(0,212,170,.08); border-color:rgba(0,212,170,.25); }
 .nav-login,.nav-logout { height:32px; padding:0 12px; border-radius:6px; font-size:13px; cursor:pointer; }
 .nav-login { background:var(--accent); color:#000; border:1px solid var(--accent); font-weight:600; }
 .nav-logout { background:transparent; color:var(--text-secondary); border:1px solid var(--border); }
@@ -197,6 +200,8 @@
 .dev-name-ok { background:var(--accent); color:#000; }
 .dev-name-cancel { background:rgba(255,255,255,.1); color:var(--text-secondary); }
 .lan-panel { flex-shrink:0; display:grid; grid-template-columns:minmax(180px, 1fr) minmax(420px, 2fr) minmax(160px, .8fr); gap:8px; padding:8px 12px; background:var(--bg-primary); border-bottom:1px solid var(--border); }
+.lan-panel.server-only { grid-template-columns:minmax(220px, 1fr) minmax(160px, .4fr); }
+.lan-panel.client-only { grid-template-columns:minmax(520px, 1fr); }
 .lan-card { min-width:0; min-height:36px; display:flex; align-items:center; gap:8px; padding:7px 10px; background:rgba(255,255,255,.035); border:1px solid rgba(255,255,255,.07); border-radius:8px; color:var(--text-secondary); font-size:12px; }
 .lan-card b { color:var(--accent); font-family:monospace; font-size:12px; white-space:nowrap; }
 .lan-card code { padding:2px 6px; border-radius:4px; background:rgba(0,212,170,.1); color:var(--accent); font-family:monospace; font-size:12px; }

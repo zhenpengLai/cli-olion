@@ -12,6 +12,8 @@ a release.
 
 - Added project-level release maintenance guidance for keeping versions and
   update notes synchronized.
+- Added explicit client modes for LAN server, LAN controlled terminal, and
+  internet controlled terminal operation.
 
 ### Performance
 

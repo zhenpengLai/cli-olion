@@ -36,6 +36,7 @@ function fmtMem(bytes?: number): string {
 }
 interface DirSession { id: string; modified: string; summary: string; cli_type?: string; }
 interface PermMode { id: string; label: string; description: string; args: string[]; }
+type ClientMode = "lan_server" | "lan_controlled" | "remote_controlled";
 
 const CLI_LABELS: Record<string, string> = { claude: "Claude Code", codex: "Codex CLI", gemini: "Gemini CLI", shell: "Local Shell" };
 const FULL_TERMINAL_CLIS = new Set(["claude", "codex"]);
@@ -66,6 +67,7 @@ export default function Dashboard() {
   const [renameName, setRenameName] = useState("");
   const [resources, setResources] = useState<ResourceStats | null>(null);
   const [resourceExpanded, setResourceExpanded] = useState(false);
+  const [clientMode, setClientMode] = useState<ClientMode>("lan_server");
   const [lanHost, setLanHost] = useState<LanHostInfo>({status:"stopped",peers:[]});
   const [lanClient, setLanClient] = useState<LanClientInfo>({status:"disconnected",client_name:"Desktop"});
   const [lanSessions, setLanSessions] = useState<LanSessionInfo[]>([]);
@@ -266,6 +268,7 @@ export default function Dashboard() {
   const startLanHost = async () => {
     setLanError("");
     try {
+      if (clientMode !== "lan_server") await switchClientMode("lan_server");
       const info = await invoke<LanHostInfo>("start_lan_host", { bindAddr:"0.0.0.0:4317", accessCode:lanAccessCode||null });
       setLanHost(info);
       if (info.access_code) setLanAccessCode(info.access_code);
@@ -277,11 +280,44 @@ export default function Dashboard() {
   };
   const connectLanClient = async () => {
     setLanError("");
-    try { setLanClient(await invoke<LanClientInfo>("connect_lan_client",{serverUrl:lanServerUrl,accessCode:lanAccessCode,clientName:lanClientName||null})); } catch(e) { setLanError(String(e)); }
+    try {
+      if (clientMode !== "lan_controlled") await switchClientMode("lan_controlled");
+      setLanClient(await invoke<LanClientInfo>("connect_lan_client",{serverUrl:lanServerUrl,accessCode:lanAccessCode,clientName:lanClientName||null}));
+    } catch(e) { setLanError(String(e)); }
   };
   const disconnectLanClient = async () => {
     setLanError("");
     try { setLanClient(await invoke<LanClientInfo>("disconnect_lan_client")); } catch(e) { setLanError(String(e)); }
+  };
+  const switchClientMode = async (mode: ClientMode) => {
+    if (mode === clientMode) return;
+    setLanError("");
+    setShowLogin(false);
+    setActiveLan(null);
+    try {
+      if (mode !== "lan_server" && lanHost.status === "running") {
+        setLanHost(await invoke<LanHostInfo>("stop_lan_host"));
+        setLanSessions([]);
+      }
+      if (mode !== "lan_controlled" && lanClient.status !== "disconnected") {
+        setLanClient(await invoke<LanClientInfo>("disconnect_lan_client"));
+      }
+      if (mode !== "remote_controlled" && remote.status !== "Disconnected") {
+        await remote.disconnect();
+      }
+    } catch (e) {
+      setLanError(String(e));
+    } finally {
+      setClientMode(mode);
+    }
+  };
+  const toggleRemoteControlled = async (enabled: boolean) => {
+    if (enabled) {
+      await switchClientMode("remote_controlled");
+      await remote.connect();
+    } else {
+      await remote.disconnect();
+    }
   };
   const openLanSession = (s:LanSessionInfo) => {
     setActiveId(null);
@@ -301,8 +337,6 @@ export default function Dashboard() {
       await invoke("save_token",{token:data.token}); await invoke("save_server_url",{url:loginForm.server});
       await invoke("save_username",{username:data.user.username}); setUsername(data.user.username);
       setHasRemote(true); setShowLogin(false);
-      // 登录后自动建立设备连接
-      try { await invoke("start_remote_connection"); } catch(e) { console.error("Auto-connect failed:",e); }
     } catch { setLoginErr("无法连接服务器"); }
   };
 
@@ -432,45 +466,65 @@ export default function Dashboard() {
         <nav className="top-nav">
           <div className="nav-left">
             <button className="nav-tab" onClick={()=>setShowCreate({})}>新建</button>
+            <div className="mode-tabs">
+              <button className={`mode-tab ${clientMode==="lan_server"?"active":""}`} onClick={()=>switchClientMode("lan_server")}>局域网服务器</button>
+              <button className={`mode-tab ${clientMode==="lan_controlled"?"active":""}`} onClick={()=>switchClientMode("lan_controlled")}>局域网被控终端</button>
+              <button className={`mode-tab ${clientMode==="remote_controlled"?"active":""}`} onClick={()=>switchClientMode("remote_controlled")}>联网被控终端</button>
+            </div>
           </div>
           <div className="nav-right">
-            {!hasRemote ? (
-              <button onClick={()=>setShowLogin(true)} className="nav-login">远程登录</button>
-            ) : (
-              <div className="nav-user">
-                <span className="nav-user-name">{username || "已登录"}</span>
-                <button onClick={handleLogout} className="nav-logout">退出登录</button>
-              </div>
+            {clientMode==="remote_controlled" && (
+              <>
+                {!hasRemote ? (
+                  <button onClick={()=>setShowLogin(true)} className="nav-login">远程登录</button>
+                ) : (
+                  <div className="nav-user">
+                    <span className="nav-user-name">{username || "已登录"}</span>
+                    <button onClick={handleLogout} className="nav-logout">退出登录</button>
+                  </div>
+                )}
+                <label className={`control-switch ${remote.status === "Connected" ? "on" : remote.status === "Connecting" || remote.status === "Reconnecting" ? "pending" : ""}`}>
+                  <input
+                    type="checkbox"
+                    checked={remote.status === "Connected"}
+                    disabled={!hasRemote || remote.loading || remote.status === "Connecting" || remote.status === "Reconnecting"}
+                    onChange={e=>{ toggleRemoteControlled(e.target.checked); }}
+                  />
+                  <span className="switch-track"><span className="switch-thumb" /></span>
+                  <span className="switch-label">{remote.status === "Connected" ? "关闭被控" : "开启被控"}</span>
+                </label>
+              </>
             )}
-            <label className={`control-switch ${remote.status === "Connected" ? "on" : remote.status === "Connecting" || remote.status === "Reconnecting" ? "pending" : ""}`}>
-              <input
-                type="checkbox"
-                checked={remote.status === "Connected"}
-                disabled={!hasRemote || remote.loading || remote.status === "Connecting" || remote.status === "Reconnecting"}
-                onChange={e=>{ if(e.target.checked) remote.connect(); else remote.disconnect(); }}
-              />
-              <span className="switch-track"><span className="switch-thumb" /></span>
-              <span className="switch-label">{remote.status === "Connected" ? "关闭被控" : "开启被控"}</span>
-            </label>
-            <button className={`nav-tab ${lanHost.status==="running"?"active":""}`} onClick={lanHost.status==="running"?stopLanHost:startLanHost}>{lanHost.status==="running"?"关闭LAN主控":"开启LAN主控"}</button>
+            {clientMode==="lan_server" && (
+              <button className={`nav-tab ${lanHost.status==="running"?"active":""}`} onClick={lanHost.status==="running"?stopLanHost:startLanHost}>{lanHost.status==="running"?"关闭LAN主控":"开启LAN主控"}</button>
+            )}
           </div>
         </nav>
-        <div className="lan-panel">
-          <div className="lan-card">
-            <span>主控服务</span>
-            <b>{lanHost.status==="running" ? (lanHost.bind_addr||"运行中") : "未开启"}</b>
-            {lanHost.access_code && <code>{lanHost.access_code}</code>}
+        {clientMode!=="remote_controlled" && (
+          <div className={`lan-panel ${clientMode==="lan_controlled"?"client-only":"server-only"}`}>
+            {clientMode==="lan_server" && (
+              <>
+                <div className="lan-card">
+                  <span>主控服务</span>
+                  <b>{lanHost.status==="running" ? (lanHost.bind_addr||"运行中") : "未开启"}</b>
+                  {lanHost.access_code && <code>{lanHost.access_code}</code>}
+                </div>
+                <div className="lan-card"><span>已连接客户端</span><b>{lanHost.peers.length}</b></div>
+              </>
+            )}
+            {clientMode==="lan_controlled" && (
+              <div className="lan-card lan-connect">
+                <span>连接主控</span>
+                <input value={lanServerUrl} onChange={e=>setLanServerUrl(e.target.value)} placeholder="主控IP:4317" />
+                <input value={lanAccessCode} onChange={e=>setLanAccessCode(e.target.value)} placeholder="访问码" />
+                <input value={lanClientName} onChange={e=>setLanClientName(e.target.value)} placeholder="本机名称" />
+                <button onClick={lanClient.status==="connected"?disconnectLanClient:connectLanClient}>{lanClient.status==="connected"?"关闭被控":"开启被控"}</button>
+                <small>{lanClient.status==="connected"?"已接入主控":"未开启被控"}</small>
+              </div>
+            )}
+            {lanError && <div className="lan-error">{lanError}</div>}
           </div>
-          <div className="lan-card lan-connect">
-            <span>连接主控</span>
-            <input value={lanServerUrl} onChange={e=>setLanServerUrl(e.target.value)} placeholder="主控IP:4317" />
-            <input value={lanAccessCode} onChange={e=>setLanAccessCode(e.target.value)} placeholder="访问码" />
-            <input value={lanClientName} onChange={e=>setLanClientName(e.target.value)} placeholder="本机名称" />
-            <button onClick={lanClient.status==="connected"?disconnectLanClient:connectLanClient}>{lanClient.status==="connected"?"断开":"连接"}</button>
-          </div>
-          <div className="lan-card"><span>已连接客户端</span><b>{lanHost.peers.length}</b><small>{lanClient.status==="connected"?"已接入其他主控":"未接入主控"}</small></div>
-          {lanError && <div className="lan-error">{lanError}</div>}
-        </div>
+        )}
         {activeLan ? (
           <div className="term-panel">
             <div className="term-topbar">
@@ -543,7 +597,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      {showLogin && (
+      {showLogin && clientMode==="remote_controlled" && (
         <div className="md-overlay" onClick={()=>setShowLogin(false)}>
           <div className="md md-sm" onClick={e=>e.stopPropagation()}>
             <div className="md-head"><h3>{isRegister?"注册":"登录"}</h3><button className="md-close" onClick={()=>setShowLogin(false)}>✕</button></div>

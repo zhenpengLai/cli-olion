@@ -183,6 +183,18 @@ pub async fn start_lan_host(
     let access_code =
         access_code.unwrap_or_else(|| uuid::Uuid::new_v4().to_string().chars().take(8).collect());
 
+    {
+        let mut client = lan_state.client.write().await;
+        if let Some(cancel) = client.cancel_tx.take() {
+            let _ = cancel.send(true);
+        }
+        if let Some(handle) = client.handle.take() {
+            handle.abort();
+        }
+        client.status = LanClientStatus::Disconnected;
+        client.server_url = None;
+    }
+
     let mut host = lan_state.host.write().await;
     if matches!(host.status, LanHostStatus::Running) {
         return Ok(host_info(&host).await);
@@ -252,6 +264,17 @@ pub async fn connect_lan_client(
     access_code: String,
     client_name: Option<String>,
 ) -> Result<LanClientInfo, String> {
+    {
+        let mut host = lan_state.host.write().await;
+        if let Some(handle) = host.handle.take() {
+            handle.abort();
+        }
+        host.peers.write().await.clear();
+        host.status = LanHostStatus::Stopped;
+        host.bind_addr = None;
+        host.access_code = None;
+    }
+
     let mut client = lan_state.client.write().await;
     if let Some(handle) = client.handle.take() {
         handle.abort();
