@@ -16,7 +16,8 @@ impl ServerConfig {
     pub fn from_env() -> Self {
         ServerConfig {
             bind_addr: std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into()),
-            database_path: std::env::var("DATABASE_PATH").unwrap_or_else(|_| "data/cli_remote.db".into()),
+            database_path: std::env::var("DATABASE_PATH")
+                .unwrap_or_else(|_| "data/cli_remote.db".into()),
             jwt_secret: std::env::var("JWT_SECRET").expect("JWT_SECRET must be set"),
             heartbeat_timeout_secs: env_u64("HEARTBEAT_TIMEOUT_SECS", 90),
             heartbeat_interval_secs: env_u64("HEARTBEAT_INTERVAL_SECS", 30),
@@ -27,10 +28,16 @@ impl ServerConfig {
 }
 
 fn env_u64(key: &str, default: u64) -> u64 {
-    std::env::var(key).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 fn env_usize(key: &str, default: usize) -> usize {
-    std::env::var(key).ok().and_then(|v| v.parse().ok()).unwrap_or(default)
+    std::env::var(key)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
 }
 
 #[cfg(test)]
@@ -38,12 +45,15 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
     static M: Mutex<()> = Mutex::new(());
-    fn set(k: &str, v: &str) { std::env::set_var(k, v); }
+    fn set(k: &str, v: &str) {
+        std::env::set_var(k, v);
+    }
 
     #[test]
     fn test_defaults() {
         let _l = M.lock().unwrap_or_else(|e| e.into_inner());
-        set("JWT_SECRET", "s"); set("DATABASE_PATH", "test.db");
+        set("JWT_SECRET", "s");
+        set("DATABASE_PATH", "test.db");
         let c = ServerConfig::from_env();
         assert_eq!(c.bind_addr, "127.0.0.1:3000");
         assert_eq!(c.heartbeat_timeout_secs, 90);

@@ -50,16 +50,11 @@ pub enum OuterMessage {
 
     /// 客户端→服务器 注册身份
     #[serde(rename = "register")]
-    Register {
-        device_id: String,
-        token: String,
-    },
+    Register { device_id: String, token: String },
 
     /// 服务器→客户端 注册成功确认
     #[serde(rename = "registered")]
-    Registered {
-        status: String,
-    },
+    Registered { status: String },
 
     /// App→服务器→设备 控制指令转发
     #[serde(rename = "command")]
@@ -88,22 +83,15 @@ pub enum OuterMessage {
 
     /// App→服务器 订阅某个设备的输出
     #[serde(rename = "subscribe")]
-    Subscribe {
-        device_id: String,
-    },
+    Subscribe { device_id: String },
 
     /// App→服务器 取消订阅
     #[serde(rename = "unsubscribe")]
-    Unsubscribe {
-        device_id: String,
-    },
+    Unsubscribe { device_id: String },
 
     /// 服务器→任意客户端 错误消息
     #[serde(rename = "error")]
-    Error {
-        code: String,
-        message: String,
-    },
+    Error { code: String, message: String },
 }
 
 impl OuterMessage {
@@ -379,9 +367,12 @@ mod tests {
         // 设计.txt 7.3: {"type":"registered","status":"ok"}
         let json = r#"{"type":"registered","status":"ok"}"#;
         let msg: OuterMessage = serde_json::from_str(json).unwrap();
-        assert_eq!(msg, OuterMessage::Registered {
-            status: "ok".into()
-        });
+        assert_eq!(
+            msg,
+            OuterMessage::Registered {
+                status: "ok".into()
+            }
+        );
     }
 
     #[test]
@@ -390,7 +381,11 @@ mod tests {
         let json = r#"{"type":"event","event":"stdout","session_id":"sess-123","data":"Compiling project...\n"}"#;
         let msg: OuterMessage = serde_json::from_str(json).unwrap();
         match msg {
-            OuterMessage::Event { event_kind, session_id, data } => {
+            OuterMessage::Event {
+                event_kind,
+                session_id,
+                data,
+            } => {
                 assert_eq!(event_kind, "stdout");
                 assert_eq!(session_id, "sess-123");
                 assert_eq!(data, "Compiling project...\n");
@@ -423,7 +418,12 @@ mod tests {
         }"#;
         let msg: OuterMessage = serde_json::from_str(json).unwrap();
         match msg {
-            OuterMessage::Command { target_device, request_id, payload, .. } => {
+            OuterMessage::Command {
+                target_device,
+                request_id,
+                payload,
+                ..
+            } => {
                 assert_eq!(target_device, "device-uuid");
                 assert_eq!(request_id, "req-123");
                 assert_eq!(payload.method, "session/create");
@@ -443,8 +443,12 @@ mod tests {
             OuterMessage::register("d1", "t1"),
             OuterMessage::registered("ok"),
             OuterMessage::error("E001", "test error"),
-            OuterMessage::Subscribe { device_id: "d1".into() },
-            OuterMessage::Unsubscribe { device_id: "d1".into() },
+            OuterMessage::Subscribe {
+                device_id: "d1".into(),
+            },
+            OuterMessage::Unsubscribe {
+                device_id: "d1".into(),
+            },
             OuterMessage::event("stdout", "s1", "data"),
         ];
 

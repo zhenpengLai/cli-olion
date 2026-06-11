@@ -16,7 +16,6 @@ use crate::api::auth::Claims;
 use crate::websocket::hub::WsMessage;
 use crate::AppState;
 
-
 /// WebSocket 连接查询参数
 #[derive(Debug, Deserialize)]
 pub struct DeviceConnectParams {
@@ -65,12 +64,19 @@ async fn handle_device_socket(
     match crate::models::device::belongs_to_user(&state.db_pool, &device_id, user_id).await {
         Ok(true) => {}
         Ok(false) => {
-            tracing::warn!("Device {} does not belong to user {} — auto-registering", device_id, claims.username);
+            tracing::warn!(
+                "Device {} does not belong to user {} — auto-registering",
+                device_id,
+                claims.username
+            );
             if let Err(e) = crate::models::device::upsert_device(
-                &state.db_pool, &device_id,
+                &state.db_pool,
+                &device_id,
                 &format!("Device-{}", &device_id[..device_id.len().min(8)]),
                 Some(user_id),
-            ).await {
+            )
+            .await
+            {
                 tracing::error!("Failed to auto-register device: {}", e);
             }
         }
@@ -88,7 +94,7 @@ async fn handle_device_socket(
     }
 
     // 4. 创建消息通道并注册到 Hub
-    let (tx, mut rx) = mpsc::unbounded_channel::<WsMessage>();
+    let (tx, mut rx) = mpsc::channel::<WsMessage>(crate::websocket::hub::WS_CHANNEL_CAPACITY);
     hub.register_device(device_id.clone(), tx).await;
 
     // 5. 构建注册成功确认消息

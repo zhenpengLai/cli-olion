@@ -1,8 +1,8 @@
 //! SQLite 连接管理
 
 use anyhow::Result;
-use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
 use sqlx::migrate::Migrator;
+use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
 
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
 

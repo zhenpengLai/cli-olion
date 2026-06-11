@@ -6,6 +6,39 @@ import "@xterm/xterm/css/xterm.css";
 import "./RemoteTerminal.css";
 
 interface SessionInfo { id:string; name:string; cli_type:string; status:string; working_dir:string; }
+interface TokenStats { input:number; output:number; }
+
+const CLI_LABELS: Record<string,string> = {
+  claude: "Claude",
+  codex: "Codex",
+  gemini: "Gemini",
+  shell: "Shell",
+};
+
+const ANSI_RE = /\x1b(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))/g;
+
+function stripTerminalControls(text:string) {
+  return text
+    .replace(ANSI_RE, "")
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "")
+    .trim();
+}
+
+function estimateTokens(text:string) {
+  const clean = stripTerminalControls(text).replace(/\s+/g, " ");
+  if (!clean) return 0;
+  const cjk = clean.match(/[\u3400-\u9fff]/g)?.length || 0;
+  const latinLike = clean.replace(/[\u3400-\u9fff]/g, "");
+  return Math.max(1, Math.ceil(cjk + latinLike.length / 4));
+}
+
+function normalizeCommandInput(text:string) {
+  return text.replace(/[\r\n]+/g, " ").trim();
+}
+
+function toBracketedPaste(text:string) {
+  return `\x1b[200~${text.replace(/\x1b\[201~/g, "")}\x1b[201~`;
+}
 
 export default function RemoteTerminal() {
   const { deviceId } = useParams<{ deviceId: string }>();
@@ -22,17 +55,66 @@ export default function RemoteTerminal() {
   const [cliType, setCliType] = useState<string>("");
   const [workingDir, setWorkingDir] = useState<string>("");
   const [termReady, setTermReady] = useState(false);
+  const [tokenStats, setTokenStats] = useState<TokenStats>({ input:0, output:0 });
 
   const historyPendingRef = useRef(false);
   const pendingFramesRef = useRef<Uint8Array[]>([]);
   const historyReqIdRef = useRef(0);
   const sessionListReqIdRef = useRef(0);
+  const tokenStatsRef = useRef<TokenStats>({ input:0, output:0 });
+  const tokenStatsRafRef = useRef<number | null>(null);
+  const outputDecoderRef = useRef(new TextDecoder());
+  const historyTimeoutRef = useRef<number | null>(null);
+  const codexEnterTimeoutRef = useRef<number | null>(null);
 
   const serverUrl = localStorage.getItem("serverUrl")||"";
   const token = localStorage.getItem("token")||"";
 
   const send = useCallback((d:any) => {
     if (wsRef.current?.readyState===WebSocket.OPEN) wsRef.current.send(JSON.stringify(d));
+  }, []);
+
+  const publishTokenStats = useCallback(() => {
+    if (tokenStatsRafRef.current !== null) return;
+    tokenStatsRafRef.current = requestAnimationFrame(() => {
+      tokenStatsRafRef.current = null;
+      setTokenStats({ ...tokenStatsRef.current });
+    });
+  }, []);
+
+  const addTokens = useCallback((kind:keyof TokenStats, text:string) => {
+    const count = estimateTokens(text);
+    if (!count) return;
+    tokenStatsRef.current = {
+      ...tokenStatsRef.current,
+      [kind]: tokenStatsRef.current[kind] + count,
+    };
+    publishTokenStats();
+  }, [publishTokenStats]);
+
+  const addOutputTokens = useCallback((data:Uint8Array) => {
+    addTokens("output", outputDecoderRef.current.decode(data, { stream:true }));
+  }, [addTokens]);
+
+  const sendInput = useCallback((data:string) => {
+    send({type:"command",target_device:deviceId||"",request_id:`r${Date.now()}`,id:Date.now(),method:"session/input",params:{session_id:activeSid,data}});
+  }, [send, deviceId, activeSid]);
+
+  const sendSessionCommand = useCallback((method:string, params:any = {}) => {
+    const id = Date.now();
+    send({type:"command",target_device:deviceId||"",request_id:`${method}:${id}`,id,method,params});
+  }, [send, deviceId]);
+
+  useEffect(() => {
+    tokenStatsRef.current = { input:0, output:0 };
+    setTokenStats({ input:0, output:0 });
+    outputDecoderRef.current = new TextDecoder();
+  }, [activeSid]);
+
+  useEffect(() => () => {
+    if (tokenStatsRafRef.current !== null) cancelAnimationFrame(tokenStatsRafRef.current);
+    if (historyTimeoutRef.current !== null) window.clearTimeout(historyTimeoutRef.current);
+    if (codexEnterTimeoutRef.current !== null) window.clearTimeout(codexEnterTimeoutRef.current);
   }, []);
 
   // WebSocket + onmessage (在 WS 创建时立即设置, 避免消息丢失)
@@ -62,6 +144,7 @@ export default function RemoteTerminal() {
           pendingFramesRef.current.push(rawData);
           return;
         }
+        addOutputTokens(rawData);
         enqueueRef.current(rawData);
         return;
       }
@@ -87,8 +170,9 @@ export default function RemoteTerminal() {
           const hist = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i++) hist[i] = bin.charCodeAt(i);
           term.write('\x1b[2J\x1b[H');
+          addOutputTokens(hist);
           enqueue(hist);
-          for (const frame of pendingFramesRef.current) { enqueue(frame); }
+          for (const frame of pendingFramesRef.current) { addOutputTokens(frame); enqueue(frame); }
           pendingFramesRef.current = [];
           historyPendingRef.current = false;
           flushRaf();
@@ -101,10 +185,13 @@ export default function RemoteTerminal() {
       setConnected(true);
       send({type:"subscribe",device_id:deviceId});
       if (activeSid) {
+        sendSessionCommand("session/watch", { session_id: activeSid });
         const slId = Date.now();
         sessionListReqIdRef.current = slId;
         send({type:"command",target_device:deviceId,request_id:`sl${slId}`,id:slId,method:"session/list",params:{}});
-        setTimeout(() => {
+        if (historyTimeoutRef.current !== null) window.clearTimeout(historyTimeoutRef.current);
+        historyTimeoutRef.current = window.setTimeout(() => {
+          historyTimeoutRef.current = null;
           const reqId = Date.now();
           historyReqIdRef.current = reqId;
           historyPendingRef.current = true;
@@ -115,8 +202,19 @@ export default function RemoteTerminal() {
     };
     ws.onclose = () => setConnected(false);
     wsRef.current = ws;
-    return () => { ws.close(); };
-  }, [deviceId, serverUrl, token, activeSid, send]);
+    return () => {
+      if (historyTimeoutRef.current !== null) {
+        window.clearTimeout(historyTimeoutRef.current);
+        historyTimeoutRef.current = null;
+      }
+      historyPendingRef.current = false;
+      pendingFramesRef.current = [];
+      if (activeSid) {
+        sendSessionCommand("session/unwatch", { session_id: activeSid });
+      }
+      ws.close();
+    };
+  }, [deviceId, serverUrl, token, activeSid, send, addOutputTokens, sendSessionCommand]);
 
   // xterm — 固定 cols/rows = PTY, 不用 FitAddon, 不用 ResizeObserver, 不被容器尺寸影响
   useEffect(() => {
@@ -124,8 +222,9 @@ export default function RemoteTerminal() {
     const el = containerRef.current;
     if (el.querySelector(".xterm")) return;
 
-    const ptyCols = cliType === "claude" ? 120 : 80;
-    const ptyRows = cliType === "claude" ? 40 : 24;
+    const isFullTerminal = cliType === "claude" || cliType === "codex";
+    const ptyCols = isFullTerminal ? 120 : 80;
+    const ptyRows = isFullTerminal ? 40 : 24;
     const term = new Terminal({
       cursorBlink:true, fontSize:14, fontFamily:'Menlo,monospace',
       theme:{background:"#0f0f23",foreground:"#e0e0e0",cursor:"#00d4aa"},
@@ -139,14 +238,17 @@ export default function RemoteTerminal() {
 
     term.onData(d => {
       const data = d.replace(/\n/g,"\r");
-      send({type:"command",target_device:deviceId||"",request_id:`r${Date.now()}`,id:Date.now(),method:"session/input",params:{session_id:activeSid,data}});
+      addTokens("input", d);
+      sendInput(data);
     });
 
     // RAF 批写
     let rafBatch: Uint8Array[] = [];
     let rafPending = false;
+    let rafId: number | null = null;
     const flushRaf = () => {
       rafPending = false;
+      rafId = null;
       if (rafBatch.length === 0) return;
       let total = 0; for (const d of rafBatch) total += d.length;
       const merged = new Uint8Array(total);
@@ -156,32 +258,57 @@ export default function RemoteTerminal() {
     };
     const enqueue = (data: Uint8Array) => {
       rafBatch.push(data);
-      if (!rafPending) { rafPending = true; requestAnimationFrame(flushRaf); }
+      if (!rafPending) {
+        rafPending = true;
+        rafId = requestAnimationFrame(flushRaf);
+      }
     };
     enqueueRef.current = enqueue;
     flushRafRef.current = flushRaf;
     setTermReady(true);
 
     return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
       term.dispose();
       termRef.current = null;
       enqueueRef.current = () => {};
       flushRafRef.current = () => {};
       setTermReady(false);
     };
-  }, [activeSid, connected, cliType]);
+  }, [activeSid, connected, cliType, addTokens, sendInput]);
 
   const handleSend = () => {
-    if (!inputText.trim()||!activeSid) return;
-    send({type:"command",target_device:deviceId||"",request_id:`r${Date.now()}`,id:Date.now(),method:"session/input",params:{session_id:activeSid,data:inputText+"\r"}});
+    const command = normalizeCommandInput(inputText);
+    if (!command||!activeSid) return;
+    addTokens("input", command);
+    if (cliType === "codex") {
+      sendInput(toBracketedPaste(command));
+      if (codexEnterTimeoutRef.current !== null) window.clearTimeout(codexEnterTimeoutRef.current);
+      codexEnterTimeoutRef.current = window.setTimeout(() => {
+        codexEnterTimeoutRef.current = null;
+        sendInput("\r");
+      }, 35);
+    } else {
+      sendInput(`${command}\r`);
+    }
     setInputText("");
   };
+
+  const totalTokens = tokenStats.input + tokenStats.output;
 
   return (
     <div className="remote-terminal-page">
       <header className="rt-header">
-        <button className="btn-back" onClick={()=>navigate("/devices")}>←</button>
-        <span className="rt-title">{deviceId?.slice(0,12)}... — {activeSid?.slice(0,8)||"无会话"} {connected?"":"(断开)"}</span>
+        <button className="btn-back" onClick={()=>navigate(`/device/${deviceId}`)} aria-label="返回">←</button>
+        <div className="rt-head-main">
+          <span className="rt-title">{activeSid?.slice(0,8)||"无会话"} · {CLI_LABELS[cliType]||cliType||"CLI"}</span>
+          <span className="rt-subtitle">{deviceId?.slice(0,12)}... · {connected?"已连接":"已断开"}</span>
+        </div>
+        <div className="rt-token-stats" title="估算 token：输入 / 输出 / 总计">
+          <span>入 {tokenStats.input}</span>
+          <span>出 {tokenStats.output}</span>
+          <b>{totalTokens}</b>
+        </div>
         {workingDir && <span className="rt-dir" title={workingDir}>{workingDir}</span>}
       </header>
       <div className="rt-body" ref={containerRef} />

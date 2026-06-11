@@ -18,7 +18,9 @@ async fn save_server_url(app: tauri::AppHandle, url: String) -> Result<(), Strin
 #[tauri::command]
 async fn get_server_url(app: tauri::AppHandle) -> Result<Option<String>, String> {
     let store = app.store("settings.json").map_err(|e| e.to_string())?;
-    Ok(store.get("server_url").and_then(|v| v.as_str().map(|s| s.to_string())))
+    Ok(store
+        .get("server_url")
+        .and_then(|v| v.as_str().map(|s| s.to_string())))
 }
 
 /// 保存 JWT Token

@@ -20,11 +20,10 @@ pub async fn get_device_id(app: AppHandle) -> Result<String, String> {
         Some(id) => Ok(id),
         None => {
             let new_id = uuid::Uuid::new_v4().to_string();
-            store.set(
-                "device_id",
-                serde_json::Value::String(new_id.clone()),
-            );
-            store.save().map_err(|e| format!("Failed to save store: {}", e))?;
+            store.set("device_id", serde_json::Value::String(new_id.clone()));
+            store
+                .save()
+                .map_err(|e| format!("Failed to save store: {}", e))?;
             Ok(new_id)
         }
     }
@@ -38,7 +37,9 @@ pub async fn save_token(app: AppHandle, token: String) -> Result<(), String> {
         .map_err(|e| format!("Failed to open store: {}", e))?;
 
     store.set("token", serde_json::Value::String(token));
-    store.save().map_err(|e| format!("Failed to save store: {}", e))?;
+    store
+        .save()
+        .map_err(|e| format!("Failed to save store: {}", e))?;
     Ok(())
 }
 
@@ -49,7 +50,9 @@ pub async fn get_token(app: AppHandle) -> Result<Option<String>, String> {
         .store("device.json")
         .map_err(|e| format!("Failed to open store: {}", e))?;
 
-    Ok(store.get("token").and_then(|v| v.as_str().map(|s| s.to_string())))
+    Ok(store
+        .get("token")
+        .and_then(|v| v.as_str().map(|s| s.to_string())))
 }
 
 /// 保存服务器地址
@@ -60,7 +63,9 @@ pub async fn save_server_url(app: AppHandle, url: String) -> Result<(), String> 
         .map_err(|e| format!("Failed to open store: {}", e))?;
 
     store.set("server_url", serde_json::Value::String(url));
-    store.save().map_err(|e| format!("Failed to save store: {}", e))?;
+    store
+        .save()
+        .map_err(|e| format!("Failed to save store: {}", e))?;
     Ok(())
 }
 
@@ -71,7 +76,9 @@ pub async fn get_server_url(app: AppHandle) -> Result<Option<String>, String> {
         .store("device.json")
         .map_err(|e| format!("Failed to open store: {}", e))?;
 
-    Ok(store.get("server_url").and_then(|v| v.as_str().map(|s| s.to_string())))
+    Ok(store
+        .get("server_url")
+        .and_then(|v| v.as_str().map(|s| s.to_string())))
 }
 
 /// 清除 token 和用户信息（退出登录）
@@ -83,7 +90,9 @@ pub async fn clear_token(app: AppHandle) -> Result<(), String> {
 
     store.delete("token");
     store.delete("username");
-    store.save().map_err(|e| format!("Failed to save store: {}", e))?;
+    store
+        .save()
+        .map_err(|e| format!("Failed to save store: {}", e))?;
     Ok(())
 }
 
@@ -94,7 +103,9 @@ pub async fn save_username(app: AppHandle, username: String) -> Result<(), Strin
         .store("device.json")
         .map_err(|e| format!("Failed to open store: {}", e))?;
     store.set("username", serde_json::Value::String(username));
-    store.save().map_err(|e| format!("Failed to save store: {}", e))?;
+    store
+        .save()
+        .map_err(|e| format!("Failed to save store: {}", e))?;
     Ok(())
 }
 
@@ -104,12 +115,18 @@ pub async fn get_username(app: AppHandle) -> Result<Option<String>, String> {
     let store = app
         .store("device.json")
         .map_err(|e| format!("Failed to open store: {}", e))?;
-    Ok(store.get("username").and_then(|v| v.as_str().map(|s| s.to_string())))
+    Ok(store
+        .get("username")
+        .and_then(|v| v.as_str().map(|s| s.to_string())))
 }
 
 /// 重命名设备（调用服务端 API）
 #[tauri::command]
-pub async fn rename_device(app: AppHandle, device_id: String, new_name: String) -> Result<(), String> {
+pub async fn rename_device(
+    app: AppHandle,
+    device_id: String,
+    new_name: String,
+) -> Result<(), String> {
     let server_url = get_server_url(app.clone()).await?.unwrap_or_default();
     let token = get_token(app).await?.unwrap_or_default();
 

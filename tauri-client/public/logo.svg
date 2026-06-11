@@ -1,0 +1,52 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc">
+  <title id="title">CLI Remote Manager Logo</title>
+  <desc id="desc">A terminal window connected to remote nodes, representing remote control of local AI CLI sessions.</desc>
+  <defs>
+    <linearGradient id="bg" x1="128" y1="96" x2="896" y2="928" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#172033"/>
+      <stop offset="0.52" stop-color="#12343B"/>
+      <stop offset="1" stop-color="#0F1B2D"/>
+    </linearGradient>
+    <linearGradient id="terminal" x1="244" y1="260" x2="780" y2="774" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#203047"/>
+      <stop offset="1" stop-color="#101827"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="236" y1="250" x2="812" y2="798" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#39D0FF"/>
+      <stop offset="0.5" stop-color="#45F0B0"/>
+      <stop offset="1" stop-color="#F2C94C"/>
+    </linearGradient>
+    <filter id="softShadow" x="112" y="104" width="800" height="824" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feFlood flood-opacity="0" result="BackgroundImageFix"/>
+      <feColorMatrix in="SourceAlpha" type="matrix" values="0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 127 0" result="hardAlpha"/>
+      <feOffset dy="28"/>
+      <feGaussianBlur stdDeviation="34"/>
+      <feComposite in2="hardAlpha" operator="out"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 0.02 0 0 0 0 0.05 0 0 0 0 0.09 0 0 0 0.45 0"/>
+      <feBlend mode="normal" in2="BackgroundImageFix" result="effect1_dropShadow"/>
+      <feBlend mode="normal" in="SourceGraphic" in2="effect1_dropShadow" result="shape"/>
+    </filter>
+  </defs>
+  <rect x="96" y="96" width="832" height="832" rx="188" fill="url(#bg)"/>
+  <path d="M250 706C210 658 186 596 186 528C186 375 310 251 463 251C574 251 670 316 714 410" stroke="#2FD3FF" stroke-width="32" stroke-linecap="round" opacity="0.38"/>
+  <path d="M774 318C814 367 838 429 838 496C838 649 714 773 561 773C450 773 354 708 310 614" stroke="#45F0B0" stroke-width="32" stroke-linecap="round" opacity="0.34"/>
+  <g filter="url(#softShadow)">
+    <rect x="214" y="278" width="596" height="468" rx="54" fill="url(#terminal)" stroke="url(#accent)" stroke-width="18"/>
+    <rect x="214" y="278" width="596" height="102" rx="54" fill="#263955"/>
+    <path d="M214 350H810" stroke="#354B6B" stroke-width="14"/>
+    <circle cx="284" cy="328" r="17" fill="#FF6B6B"/>
+    <circle cx="337" cy="328" r="17" fill="#F2C94C"/>
+    <circle cx="390" cy="328" r="17" fill="#45F0B0"/>
+    <path d="M322 512L408 586L322 660" stroke="#45F0B0" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M474 658H636" stroke="#39D0FF" stroke-width="48" stroke-linecap="round"/>
+    <path d="M474 536H658" stroke="#E6EDF7" stroke-width="34" stroke-linecap="round" opacity="0.92"/>
+    <path d="M474 596H586" stroke="#91A4BD" stroke-width="30" stroke-linecap="round" opacity="0.8"/>
+  </g>
+  <path d="M684 462C734 462 774 502 774 552C774 602 734 642 684 642" stroke="#F2C94C" stroke-width="28" stroke-linecap="round"/>
+  <path d="M700 398C786 406 854 478 854 566C854 654 786 726 700 734" stroke="#39D0FF" stroke-width="28" stroke-linecap="round" opacity="0.82"/>
+  <circle cx="724" cy="462" r="34" fill="#F2C94C" stroke="#0F1B2D" stroke-width="18"/>
+  <circle cx="854" cy="566" r="42" fill="#39D0FF" stroke="#0F1B2D" stroke-width="18"/>
+  <circle cx="724" cy="734" r="34" fill="#45F0B0" stroke="#0F1B2D" stroke-width="18"/>
+  <path d="M724 462L854 566L724 734" stroke="#DDE7F3" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" opacity="0.9"/>
+  <path d="M250 778C326 844 416 878 512 878C608 878 698 844 774 778" stroke="#E6EDF7" stroke-width="18" stroke-linecap="round" opacity="0.18"/>
+</svg>

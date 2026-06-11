@@ -9,8 +9,8 @@ use bcrypt::{hash, verify, DEFAULT_COST};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-use crate::AppState;
 use crate::models::user;
+use crate::AppState;
 
 /// 注册请求体
 #[derive(Debug, Deserialize)]
@@ -69,7 +69,11 @@ impl ErrorResponse {
 }
 
 /// 生成 JWT Token
-fn generate_token(user_id: &str, username: &str, jwt_secret: &str) -> Result<String, jsonwebtoken::errors::Error> {
+fn generate_token(
+    user_id: &str,
+    username: &str,
+    jwt_secret: &str,
+) -> Result<String, jsonwebtoken::errors::Error> {
     use jsonwebtoken::{encode, EncodingKey, Header};
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -111,9 +115,10 @@ fn validate_username(username: &str) -> Result<(), String> {
     if username.len() > 64 {
         return Err("用户名最多 64 个字符".to_string());
     }
-    if !username.chars().all(|c| {
-        c.is_ascii_alphanumeric() || c == '_' || c == '-'
-    }) {
+    if !username
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
         return Err("用户名只能包含字母、数字、下划线和连字符".to_string());
     }
     Ok(())
@@ -126,12 +131,18 @@ pub async fn register(
 ) -> Result<(StatusCode, Json<AuthResponse>), (StatusCode, Json<ErrorResponse>)> {
     // 验证用户名格式
     validate_username(&req.username).map_err(|e| {
-        (StatusCode::BAD_REQUEST, Json(ErrorResponse::new("INVALID_USERNAME", &e)))
+        (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse::new("INVALID_USERNAME", &e)),
+        )
     })?;
 
     // 验证密码
     validate_password(&req.password).map_err(|e| {
-        (StatusCode::BAD_REQUEST, Json(ErrorResponse::new("INVALID_PASSWORD", &e)))
+        (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse::new("INVALID_PASSWORD", &e)),
+        )
     })?;
 
     // 检查用户名是否已存在
@@ -173,14 +184,18 @@ pub async fn register(
         })?;
 
     // 生成 JWT
-    let token = generate_token(&user_row.id.to_string(), &user_row.username, &state.config.jwt_secret)
-        .map_err(|e| {
-            tracing::error!("JWT generation error: {:?}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ErrorResponse::new("INTERNAL_ERROR", "生成令牌失败")),
-            )
-        })?;
+    let token = generate_token(
+        &user_row.id.to_string(),
+        &user_row.username,
+        &state.config.jwt_secret,
+    )
+    .map_err(|e| {
+        tracing::error!("JWT generation error: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse::new("INTERNAL_ERROR", "生成令牌失败")),
+        )
+    })?;
 
     tracing::info!("User registered: {} ({})", user_row.username, user_row.id);
 
@@ -217,7 +232,10 @@ pub async fn login(
         None => {
             return Err((
                 StatusCode::UNAUTHORIZED,
-                Json(ErrorResponse::new("INVALID_CREDENTIALS", "用户名或密码错误")),
+                Json(ErrorResponse::new(
+                    "INVALID_CREDENTIALS",
+                    "用户名或密码错误",
+                )),
             ));
         }
     };
@@ -227,19 +245,26 @@ pub async fn login(
     if !valid {
         return Err((
             StatusCode::UNAUTHORIZED,
-            Json(ErrorResponse::new("INVALID_CREDENTIALS", "用户名或密码错误")),
+            Json(ErrorResponse::new(
+                "INVALID_CREDENTIALS",
+                "用户名或密码错误",
+            )),
         ));
     }
 
     // 生成 JWT
-    let token = generate_token(&user_row.id.to_string(), &user_row.username, &state.config.jwt_secret)
-        .map_err(|e| {
-            tracing::error!("JWT generation error: {:?}", e);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(ErrorResponse::new("INTERNAL_ERROR", "生成令牌失败")),
-            )
-        })?;
+    let token = generate_token(
+        &user_row.id.to_string(),
+        &user_row.username,
+        &state.config.jwt_secret,
+    )
+    .map_err(|e| {
+        tracing::error!("JWT generation error: {:?}", e);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(ErrorResponse::new("INTERNAL_ERROR", "生成令牌失败")),
+        )
+    })?;
 
     tracing::info!("User logged in: {} ({})", user_row.username, user_row.id);
 
@@ -256,9 +281,7 @@ pub async fn login(
 }
 
 /// GET /api/auth/me — 返回当前登录用户信息
-pub async fn whoami(
-    user: crate::api::middleware::AuthenticatedUser,
-) -> Json<UserInfo> {
+pub async fn whoami(user: crate::api::middleware::AuthenticatedUser) -> Json<UserInfo> {
     Json(UserInfo {
         id: user.user_id,
         username: user.username,
@@ -274,22 +297,22 @@ mod tests {
     /// 不同于运行时，测试中直接测试校验逻辑和 JWT 生成
     #[test]
     fn test_validate_password() {
-        assert!(validate_password("short").is_err());       // < 8
-        assert!(validate_password("12345678").is_ok());     // =8
+        assert!(validate_password("short").is_err()); // < 8
+        assert!(validate_password("12345678").is_ok()); // =8
         assert!(validate_password("a".repeat(129).as_str()).is_err()); // > 128
-        assert!(validate_password("a".repeat(128).as_str()).is_ok());  // =128
+        assert!(validate_password("a".repeat(128).as_str()).is_ok()); // =128
     }
 
     #[test]
     fn test_validate_username() {
-        assert!(validate_username("ab").is_err());           // < 3
-        assert!(validate_username("abc").is_ok());           // =3
+        assert!(validate_username("ab").is_err()); // < 3
+        assert!(validate_username("abc").is_ok()); // =3
         assert!(validate_username("a".repeat(65).as_str()).is_err()); // > 64
-        assert!(validate_username("user_name").is_ok());     // 下划线
-        assert!(validate_username("user-name").is_ok());     // 连字符
-        assert!(validate_username("user name").is_err());    // 空格
-        assert!(validate_username("用户").is_err());         // 中文
-        assert!(validate_username("user@name").is_err());    // 特殊字符
+        assert!(validate_username("user_name").is_ok()); // 下划线
+        assert!(validate_username("user-name").is_ok()); // 连字符
+        assert!(validate_username("user name").is_err()); // 空格
+        assert!(validate_username("用户").is_err()); // 中文
+        assert!(validate_username("user@name").is_err()); // 特殊字符
     }
 
     #[test]
@@ -314,7 +337,10 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(token_data.claims.sub, "550e8400-e29b-41d4-a716-446655440000");
+        assert_eq!(
+            token_data.claims.sub,
+            "550e8400-e29b-41d4-a716-446655440000"
+        );
         assert_eq!(token_data.claims.username, "testuser");
         assert!(token_data.claims.exp > token_data.claims.iat); // 过期时间在签发之后
     }

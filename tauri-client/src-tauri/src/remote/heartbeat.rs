@@ -13,9 +13,10 @@ mod tests {
     use super::*;
     #[test]
     fn test_exponential_backoff() {
-        let b = Duration::from_secs(1); let m = Duration::from_secs(60);
-        assert_eq!(exponential_backoff(1,b,m).as_secs(),1);
-        assert_eq!(exponential_backoff(3,b,m).as_secs(),4);
-        assert_eq!(exponential_backoff(7,b,m).as_secs(),60);
+        let b = Duration::from_secs(1);
+        let m = Duration::from_secs(60);
+        assert_eq!(exponential_backoff(1, b, m).as_secs(), 1);
+        assert_eq!(exponential_backoff(3, b, m).as_secs(), 4);
+        assert_eq!(exponential_backoff(7, b, m).as_secs(), 60);
     }
 }

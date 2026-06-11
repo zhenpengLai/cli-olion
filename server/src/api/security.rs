@@ -40,9 +40,11 @@ impl RateLimiter {
         let mut counters = self.counters.lock().await;
         let now = std::time::Instant::now();
 
-        let entry = counters
-            .entry(key.to_string())
-            .or_insert((0, now));
+        counters.retain(|_, (_, window_start)| {
+            now.duration_since(*window_start) <= self.window_duration
+        });
+
+        let entry = counters.entry(key.to_string()).or_insert((0, now));
 
         // 如果窗口已过期，重置
         if now.duration_since(entry.1) > self.window_duration {
@@ -53,7 +55,8 @@ impl RateLimiter {
         // 检查限制
         if entry.0 >= self.max_requests {
             return Err(AppRateLimitError {
-                retry_after: self.window_duration
+                retry_after: self
+                    .window_duration
                     .saturating_sub(now.duration_since(entry.1))
                     .as_secs(),
             });
@@ -77,21 +80,16 @@ impl IntoResponse for AppRateLimitError {
             "retry_after": self.retry_after,
         });
         let mut resp = (StatusCode::TOO_MANY_REQUESTS, axum::Json(body)).into_response();
-        resp.headers_mut().insert(
-            "Retry-After",
-            self.retry_after.to_string().parse().unwrap(),
-        );
+        resp.headers_mut()
+            .insert("Retry-After", self.retry_after.to_string().parse().unwrap());
         resp
     }
 }
 
 /// 请求日志中间件
-pub async fn request_logger(
-    request: Request,
-    next: Next,
-) -> Response {
+pub async fn request_logger(request: Request, next: Next) -> Response {
     let method = request.method().clone();
-    let uri = request.uri().clone();
+    let path = request.uri().path().to_string();
     let start = std::time::Instant::now();
 
     let response = next.run(request).await;
@@ -101,7 +99,7 @@ pub async fn request_logger(
 
     tracing::info!(
         method = %method,
-        uri = %uri,
+        path = %path,
         status = %status.as_u16(),
         duration_ms = %duration.as_millis(),
         "HTTP request"
@@ -111,10 +109,7 @@ pub async fn request_logger(
 }
 
 /// 输入大小限制中间件
-pub async fn input_size_limit(
-    request: Request,
-    next: Next,
-) -> Response {
+pub async fn input_size_limit(request: Request, next: Next) -> Response {
     // 检查 Content-Length header
     const MAX_BODY_SIZE: u64 = 64 * 1024; // 64KB
     if let Some(content_length) = request

@@ -148,8 +148,7 @@ pub fn save_config(config: &CliConfigFile) -> Result<()> {
             .with_context(|| format!("Failed to create config dir: {:?}", parent))?;
     }
 
-    let content = toml::to_string_pretty(config)
-        .context("Failed to serialize config")?;
+    let content = toml::to_string_pretty(config).context("Failed to serialize config")?;
     std::fs::write(&path, content)
         .with_context(|| format!("Failed to write config: {:?}", path))?;
 
@@ -157,10 +156,7 @@ pub fn save_config(config: &CliConfigFile) -> Result<()> {
 }
 
 /// 从配置文件更新 CliManager 的 CLI 配置列表
-pub fn apply_to_manager(
-    manager: &crate::cli::session::CliManager,
-    config: &CliConfigFile,
-) {
+pub fn apply_to_manager(manager: &crate::cli::session::CliManager, config: &CliConfigFile) {
     for entry in &config.clis {
         manager.add_cli_config(crate::cli::session::CliConfig {
             name: entry.name.clone(),

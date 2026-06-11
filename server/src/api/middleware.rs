@@ -61,9 +61,7 @@ pub async fn jwt_auth(
                 jsonwebtoken::errors::ErrorKind::ExpiredSignature => {
                     ("TOKEN_EXPIRED", "令牌已过期，请重新登录")
                 }
-                _ => {
-                    ("INVALID_TOKEN", "无效的认证令牌")
-                }
+                _ => ("INVALID_TOKEN", "无效的认证令牌"),
             };
             return Err(unauthorized_response(code, msg));
         }
@@ -94,10 +92,9 @@ fn unauthorized_response(code: &str, message: &str) -> Response {
 /// # Panics
 /// 如果没有经过 jwt_auth 中间件则 panic
 pub fn get_authenticated_user(request: &axum::extract::Request) -> &AuthenticatedUser {
-    request
-        .extensions()
-        .get::<AuthenticatedUser>()
-        .expect("AuthenticatedUser not found in request extensions. Ensure jwt_auth middleware is applied.")
+    request.extensions().get::<AuthenticatedUser>().expect(
+        "AuthenticatedUser not found in request extensions. Ensure jwt_auth middleware is applied.",
+    )
 }
 
 /// Axum 提取器：从 request extensions 中获取 AuthenticatedUser

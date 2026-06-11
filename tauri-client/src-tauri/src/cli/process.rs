@@ -89,7 +89,7 @@ pub fn spawn_pty(
     working_dir: &Path,
     cols: u16,
     rows: u16,
-    output_tx: mpsc::UnboundedSender<Vec<u8>>,
+    output_tx: mpsc::Sender<Vec<u8>>,
 ) -> Result<(PtyProcess, tokio::task::JoinHandle<()>)> {
     let pty_system = NativePtySystem::default();
     let pair = pty_system
@@ -113,11 +113,7 @@ pub fn spawn_pty(
                     .to_lowercase();
                 if ext == "cmd" || ext == "bat" {
                     // 使用 PowerShell: 它正确等待子进程, ConPTY 保持连接
-                    let ps_cmd = format!(
-                        "& '{}' {}",
-                        resolved_path.display(),
-                        args.join(" ")
-                    );
+                    let ps_cmd = format!("& '{}' {}", resolved_path.display(), args.join(" "));
                     tracing::info!("PowerShell exec: {}", ps_cmd);
                     let ps_args = vec![
                         "-NoLogo".to_string(),
@@ -128,23 +124,36 @@ pub fn spawn_pty(
                     ];
                     ("powershell.exe".to_string(), ps_args)
                 } else {
-                    (resolved_path.to_string_lossy().to_string(), args.iter().map(|s| s.to_string()).collect())
+                    (
+                        resolved_path.to_string_lossy().to_string(),
+                        args.iter().map(|s| s.to_string()).collect(),
+                    )
                 }
             }
-            Err(_) => (command.to_string(), args.iter().map(|s| s.to_string()).collect())
+            Err(_) => (
+                command.to_string(),
+                args.iter().map(|s| s.to_string()).collect(),
+            ),
         }
     };
 
     #[cfg(not(target_os = "windows"))]
     let (actual_command, actual_args): (String, Vec<String>) = {
-        (command.to_string(), args.iter().map(|s| s.to_string()).collect())
+        (
+            command.to_string(),
+            args.iter().map(|s| s.to_string()).collect(),
+        )
     };
 
     let args_refs: Vec<&str> = actual_args.iter().map(|s| s.as_str()).collect();
 
     tracing::info!(
         "Spawning PTY: {} {} (cwd: {}, cols: {}, rows: {})",
-        actual_command, args_refs.join(" "), working_dir.display(), cols, rows
+        actual_command,
+        args_refs.join(" "),
+        working_dir.display(),
+        cols,
+        rows
     );
 
     let mut cmd = CommandBuilder::new(&actual_command);
@@ -154,17 +163,14 @@ pub fn spawn_pty(
     cmd.env("COLORTERM", "truecolor");
 
     // Phase 2 debug: 暂时不清除环境变量，先验证基础 PTY 通信
-    let child = pair
-        .slave
-        .spawn_command(cmd)
-        .with_context(|| {
-            format!(
-                "无法启动进程: {} {}\n工作目录: {}\n提示: 请确认该命令已安装并添加到 PATH 环境变量中",
-                actual_command,
-                args_refs.join(" "),
-                working_dir.display()
-            )
-        })?;
+    let child = pair.slave.spawn_command(cmd).with_context(|| {
+        format!(
+            "无法启动进程: {} {}\n工作目录: {}\n提示: 请确认该命令已安装并添加到 PATH 环境变量中",
+            actual_command,
+            args_refs.join(" "),
+            working_dir.display()
+        )
+    })?;
 
     let pid = child.process_id().unwrap_or(0);
 
@@ -176,11 +182,8 @@ pub fn spawn_pty(
     let reader = master
         .try_clone_reader()
         .context("Failed to clone PTY reader")?;
-    let writer: Box<dyn Write + Send> = Box::new(
-        master
-            .take_writer()
-            .context("Failed to take PTY writer")?,
-    );
+    let writer: Box<dyn Write + Send> =
+        Box::new(master.take_writer().context("Failed to take PTY writer")?);
 
     let writer = Arc::new(Mutex::new(writer));
 
@@ -200,8 +203,13 @@ pub fn spawn_pty(
                 }
                 Ok(n) => {
                     total_bytes += n;
-                    tracing::info!("PTY read {} bytes (total: {}) for pid {}", n, total_bytes, pid);
-                    if output_tx.send(buf[..n].to_vec()).is_err() {
+                    tracing::info!(
+                        "PTY read {} bytes (total: {}) for pid {}",
+                        n,
+                        total_bytes,
+                        pid
+                    );
+                    if output_tx.blocking_send(buf[..n].to_vec()).is_err() {
                         tracing::warn!("PTY output channel closed for pid {}", pid);
                         break;
                     }
@@ -215,19 +223,16 @@ pub fn spawn_pty(
                 }
             }
         }
-        tracing::info!("PTY reader ended, total {} bytes for pid {}", total_bytes, pid);
+        tracing::info!(
+            "PTY reader ended, total {} bytes for pid {}",
+            total_bytes,
+            pid
+        );
     });
 
     let child = std::sync::Arc::new(std::sync::Mutex::new(child));
 
-    Ok((
-        PtyProcess {
-            child,
-            writer,
-            pid,
-        },
-        handle,
-    ))
+    Ok((PtyProcess { child, writer, pid }, handle))
 }
 
 #[cfg(test)]
@@ -246,7 +251,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_spawn_and_read_output() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(1024);
         let (_process, handle) = spawn_pty(
             TEST_SHELL,
             TEST_SHELL_ARGS,
@@ -280,7 +285,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_write_to_pty() {
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(1024);
 
         // 启动一个交互式 shell
         #[cfg(target_os = "windows")]
@@ -300,7 +305,9 @@ mod tests {
 
         // 写入命令
         #[cfg(target_os = "windows")]
-        process.write(b"echo test_write_output && exit\r\n").unwrap();
+        process
+            .write(b"echo test_write_output && exit\r\n")
+            .unwrap();
         #[cfg(not(target_os = "windows"))]
         process.write(b"echo test_write_output; exit\n").unwrap();
 
@@ -319,7 +326,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_spawn_nonexistent_command() {
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(1024);
         let result = spawn_pty(
             "nonexistent_command_xyz_123",
             &[],
@@ -328,15 +335,12 @@ mod tests {
             24,
             tx,
         );
-        assert!(
-            result.is_err(),
-            "Spawn of nonexistent command should fail"
-        );
+        assert!(result.is_err(), "Spawn of nonexistent command should fail");
     }
 
     #[tokio::test]
     async fn test_pid_is_valid() {
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(1024);
         let (process, _handle) = spawn_pty(
             TEST_SHELL,
             TEST_SHELL_ARGS,
@@ -347,12 +351,16 @@ mod tests {
         )
         .expect("Failed to spawn PTY");
 
-        assert!(process.pid > 0, "PID should be positive, got {}", process.pid);
+        assert!(
+            process.pid > 0,
+            "PID should be positive, got {}",
+            process.pid
+        );
     }
 
     #[tokio::test]
     async fn write_to_terminated_process_returns_error() {
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(1024);
         let (process, _handle) = spawn_pty(
             TEST_SHELL,
             TEST_SHELL_ARGS, // 执行后立即退出

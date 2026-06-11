@@ -10,6 +10,7 @@ export default function DeviceBinding() {
   const [deviceName, setDeviceName] = useState("");
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const navigateTimeoutRef = useRef<number | null>(null);
   const navigate = useNavigate();
 
   const serverUrl = localStorage.getItem("serverUrl") || "";
@@ -33,6 +34,10 @@ export default function DeviceBinding() {
     startCamera();
 
     return () => {
+      if (navigateTimeoutRef.current !== null) {
+        window.clearTimeout(navigateTimeoutRef.current);
+        navigateTimeoutRef.current = null;
+      }
       streamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
@@ -59,7 +64,10 @@ export default function DeviceBinding() {
 
       if (resp.ok) {
         setSuccess(true);
-        setTimeout(() => navigate("/devices"), 1500);
+        navigateTimeoutRef.current = window.setTimeout(() => {
+          navigateTimeoutRef.current = null;
+          navigate("/devices");
+        }, 1500);
       } else {
         const data = await resp.json();
         setError(data.message || "绑定失败");

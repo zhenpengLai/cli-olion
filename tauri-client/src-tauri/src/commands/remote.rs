@@ -39,9 +39,21 @@ pub async fn start_remote_connection(
     // 检查是否已连接
     {
         let status = remote_state.status.read().await;
-        if *status == ConnectionStatus::Connected || *status == ConnectionStatus::Connecting {
+        if matches!(
+            *status,
+            ConnectionStatus::Connected
+                | ConnectionStatus::Connecting
+                | ConnectionStatus::Reconnecting
+        ) {
             return Err("远程连接已建立或正在连接中".into());
         }
+    }
+
+    if let Some(handle) = remote_state.join_handle.lock().await.take() {
+        handle.abort();
+    }
+    if let Some(handle) = remote_state.polling_handle.lock().await.take() {
+        handle.abort();
     }
 
     // 从 store 读取配置
@@ -89,14 +101,13 @@ pub async fn start_remote_connection(
 
     let cli_manager = cli_state.manager.clone();
     let status_arc = remote_state.status.clone();
-    let client = RemoteClient::new(config, cli_manager, status_arc);
+    let client = RemoteClient::new(config, cli_manager, status_arc, app.clone());
     // 更新状态
     {
         let mut c = remote_state.client.write().await;
         *c = Some(Arc::new(client));
     }
 
-    let app_clone = app.clone();
     let client_ref = remote_state.client.clone();
 
     let handle = tokio::spawn(async move {

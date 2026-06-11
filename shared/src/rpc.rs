@@ -168,9 +168,11 @@ mod tests {
 
     #[test]
     fn test_request_serialization() {
-        let req = JsonRpcRequest::new(1, "session/create", Some(
-            serde_json::json!({"cli_type": "claude", "working_dir": "/project"})
-        ));
+        let req = JsonRpcRequest::new(
+            1,
+            "session/create",
+            Some(serde_json::json!({"cli_type": "claude", "working_dir": "/project"})),
+        );
         let json = serde_json::to_string(&req).unwrap();
         assert!(json.contains(r#""id":1"#));
         assert!(json.contains(r#""method":"session/create""#));
@@ -277,9 +279,11 @@ mod tests {
     fn test_large_params() {
         // 大参数测试
         let big_data = "x".repeat(10000);
-        let req = JsonRpcRequest::new(1, "session/input", Some(
-            serde_json::json!({"data": big_data})
-        ));
+        let req = JsonRpcRequest::new(
+            1,
+            "session/input",
+            Some(serde_json::json!({"data": big_data})),
+        );
         let json = serde_json::to_string(&req).unwrap();
         let restored: JsonRpcRequest = serde_json::from_str(&json).unwrap();
         assert_eq!(

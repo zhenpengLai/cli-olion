@@ -5,7 +5,14 @@ use std::time::Duration;
 #[test]
 fn test_pty_cmd() {
     let pty = native_pty_system();
-    let pair = pty.openpty(PtySize { rows: 24, cols: 80, pixel_width: 0, pixel_height: 0 }).expect("openpty");
+    let pair = pty
+        .openpty(PtySize {
+            rows: 24,
+            cols: 80,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .expect("openpty");
 
     let cmd = CommandBuilder::new("cmd.exe");
     let mut child = pair.slave.spawn_command(cmd).expect("spawn cmd.exe");
@@ -18,12 +25,18 @@ fn test_pty_cmd() {
     let start = std::time::Instant::now();
     while start.elapsed() < Duration::from_secs(3) {
         match reader.read(&mut buf) {
-            Ok(0) => { println!("EOF after {} bytes", total); break; }
+            Ok(0) => {
+                println!("EOF after {} bytes", total);
+                break;
+            }
             Ok(n) => {
                 total += n;
                 print!("{}", String::from_utf8_lossy(&buf[..n]));
             }
-            Err(e) => { println!("Error: {:?}", e); break; }
+            Err(e) => {
+                println!("Error: {:?}", e);
+                break;
+            }
         }
     }
     println!("\n--- Total bytes from cmd.exe: {} ---", total);

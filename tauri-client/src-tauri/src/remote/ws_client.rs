@@ -9,6 +9,7 @@ use serde::Serialize;
 use shared::protocol::OuterMessage;
 use std::sync::Arc;
 use std::time::Duration;
+use tauri::AppHandle;
 use tokio::sync::{mpsc, Mutex, RwLock};
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
@@ -59,17 +60,23 @@ pub struct RemoteClient {
     config: RemoteClientConfig,
     status: Arc<RwLock<ConnectionStatus>>,
     /// 命令通道：接收服务器下发的指令
-    command_tx: mpsc::UnboundedSender<OuterMessage>,
-    command_rx: Arc<Mutex<mpsc::UnboundedReceiver<OuterMessage>>>,
+    command_tx: mpsc::Sender<OuterMessage>,
+    command_rx: Arc<Mutex<mpsc::Receiver<OuterMessage>>>,
     /// 取消令牌
     cancel_tx: Arc<tokio::sync::watch::Sender<bool>>,
     cli_manager: Arc<CliManager>,
+    app: AppHandle,
 }
 
 impl RemoteClient {
     /// 创建新的远程客户端 (status 由调用方传入, 与 RemoteState 共享)
-    pub fn new(config: RemoteClientConfig, cli_manager: Arc<CliManager>, status: Arc<RwLock<ConnectionStatus>>) -> Self {
-        let (command_tx, command_rx) = mpsc::unbounded_channel();
+    pub fn new(
+        config: RemoteClientConfig,
+        cli_manager: Arc<CliManager>,
+        status: Arc<RwLock<ConnectionStatus>>,
+        app: AppHandle,
+    ) -> Self {
+        let (command_tx, command_rx) = mpsc::channel(256);
         let (cancel_tx, _) = tokio::sync::watch::channel(false);
 
         RemoteClient {
@@ -79,6 +86,7 @@ impl RemoteClient {
             command_rx: Arc::new(Mutex::new(command_rx)),
             cancel_tx: Arc::new(cancel_tx),
             cli_manager,
+            app,
         }
     }
 
@@ -98,7 +106,8 @@ impl RemoteClient {
                 break;
             }
 
-            *self.status.write().await = if reconnect_delay > self.config.reconnect_base_delay_secs {
+            *self.status.write().await = if reconnect_delay > self.config.reconnect_base_delay_secs
+            {
                 ConnectionStatus::Reconnecting
             } else {
                 ConnectionStatus::Connecting
@@ -107,7 +116,11 @@ impl RemoteClient {
             // connect_once 内部在握手成功后立即设置 status=Connected,
             // 仅当连接断开时才返回 Err
             if let Err(e) = self.connect_once().await {
-                tracing::warn!("Remote connection lost: {}. Reconnecting in {}s...", e, reconnect_delay);
+                tracing::warn!(
+                    "Remote connection lost: {}. Reconnecting in {}s...",
+                    e,
+                    reconnect_delay
+                );
                 *self.status.write().await = ConnectionStatus::Reconnecting;
             }
 
@@ -144,9 +157,11 @@ impl RemoteClient {
         let heartbeat_interval = Duration::from_secs(self.config.heartbeat_interval_secs);
         let mut cancel_rx = self.cancel_tx.subscribe();
         let cli_manager = self.cli_manager.clone();
+        let cli_manager_for_send = cli_manager.clone();
         let command_tx = self.command_tx.clone();
         let command_rx_arc = self.command_rx.clone();
         let device_id = self.config.device_id.clone();
+        let app = self.app.clone();
 
         // 订阅全局事件广播 (会话输出 → WS → 服务器 → 移动端)
         let mut global_events = cli_manager.global_event_tx().subscribe();
@@ -174,6 +189,9 @@ impl RemoteClient {
                     recv = global_events.recv() => {
                         match recv {
                             Ok((sid, data, frame_type)) => {
+                                if !cli_manager_for_send.should_forward_remote_output(&sid).await {
+                                    continue;
+                                }
                                 // 二进制帧: [1B type][4B sid_len][sid_utf8][4B data_len][raw_bytes]
                                 // type: 0x01=实时输出 0x02=历史回放
                                 let sid_bytes = sid.as_bytes();
@@ -197,7 +215,7 @@ impl RemoteClient {
         });
 
         // ===== 接收任务 =====
-        let mut cancel_rx2 = self.cancel_tx.subscribe();
+        let cancel_rx2 = self.cancel_tx.subscribe();
 
         let mut recv_handle = tokio::spawn(async move {
             while let Some(msg_result) = ws_reader.next().await {
@@ -217,16 +235,29 @@ impl RemoteClient {
                             Ok(OuterMessage::Registered { .. }) => {
                                 tracing::info!("Device registered successfully");
                             }
-                            Ok(OuterMessage::Command { request_id, payload, .. }) => {
-                                tracing::info!("Received command: {} (request={})", payload.method, request_id);
+                            Ok(OuterMessage::Command {
+                                request_id,
+                                payload,
+                                ..
+                            }) => {
+                                tracing::info!(
+                                    "Received command: {} (request={})",
+                                    payload.method,
+                                    request_id
+                                );
 
                                 let response = super::message_handler::handle_command(
-                                    &cli_manager, &device_id, &request_id, &payload,
-                                ).await;
+                                    Some(&app),
+                                    &cli_manager,
+                                    &device_id,
+                                    &request_id,
+                                    &payload,
+                                )
+                                .await;
 
                                 // 通过 command_tx 发送响应 (由发送任务转发到 WS)
                                 let resp_msg = OuterMessage::response(&request_id, response);
-                                let _ = command_tx.send(resp_msg);
+                                let _ = command_tx.send(resp_msg).await;
                             }
                             Ok(other) => {
                                 tracing::debug!("Received message: {:?}", other);

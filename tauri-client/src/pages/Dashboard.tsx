@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { useRemoteControl } from "../hooks/useRemoteControl";
 import "@xterm/xterm/css/xterm.css";
@@ -9,6 +10,8 @@ import "./Dashboard.css";
 
 interface CliConfig { name: string; executable: string; args: string[]; }
 interface SessionInfo { id: string; name: string; cli_type: string; status: string; working_dir: string; created_at: string; exit_code: number | null; }
+interface SessionResourceStat { id:string; name:string; cli_type:string; pid:number; memory_bytes:number; output_buffer_bytes:number; }
+interface ResourceStats { app_pid:number; app_memory_bytes:number; webview_memory_bytes:number; process_memory_bytes:number; sessions_memory_bytes:number; sessions:SessionResourceStat[]; }
 function runtime(s: SessionInfo): string {
   try { const start = new Date(s.created_at).getTime();
     const end = (s.status==="exited"||s.status==="killed") ? Date.now() : Date.now();
@@ -20,11 +23,18 @@ function statusText(s: SessionInfo): string {
   if (s.status==="running") return `● 运行中 · ${runtime(s)}`;
   if (s.status==="exited"||s.status==="killed") return `○ ${runtime(s)}`;
   return s.status; }
-interface DirSession { id: string; modified: string; summary: string; }
+function fmtMem(bytes?: number): string {
+  const value = bytes || 0;
+  if (!value) return "0 MB";
+  if (value < 1024 * 1024) return `${Math.max(1, Math.round(value / 1024))} KB`;
+  return `${(value / 1024 / 1024).toFixed(value > 100 * 1024 * 1024 ? 0 : 1)} MB`;
+}
+interface DirSession { id: string; modified: string; summary: string; cli_type?: string; }
 interface PermMode { id: string; label: string; description: string; args: string[]; }
 
 const CLI_LABELS: Record<string, string> = { claude: "Claude Code", codex: "Codex CLI", gemini: "Gemini CLI", shell: "Local Shell" };
-const CLI_ICONS: Record<string, string> = { claude: "🧠", codex: "💻", gemini: "💎", shell: "⬛" };
+const FULL_TERMINAL_CLIS = new Set(["claude", "codex"]);
+const HISTORY_CLIS = ["claude", "codex"];
 
 export default function Dashboard() {
   const remote = useRemoteControl();
@@ -39,6 +49,9 @@ export default function Dashboard() {
   const [showHistoryModal, setShowHistoryModal] = useState(false);
   const [historyModalDir, setHistoryModalDir] = useState("");
   const [historyModalSessions, setHistoryModalSessions] = useState<DirSession[]>([]);
+  const [historyModalCli, setHistoryModalCli] = useState("claude");
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [selectedCli, setSelectedCli] = useState("claude");
   const [selectedPerm, setSelectedPerm] = useState("default");
@@ -46,9 +59,8 @@ export default function Dashboard() {
   const [sessionName, setSessionName] = useState("");
   const [renameId, setRenameId] = useState<string | null>(null);
   const [renameName, setRenameName] = useState("");
-
-  // 文件夹展开状态
-  const [expandedDirs, setExpandedDirs] = useState<Record<string, DirSession[]>>({});
+  const [resources, setResources] = useState<ResourceStats | null>(null);
+  const [resourceExpanded, setResourceExpanded] = useState(false);
 
   const [hasRemote, setHasRemote] = useState(false);
   const [loginForm, setLoginForm] = useState({ server: "https://localhost:3000", user: "", pass: "" });
@@ -72,8 +84,10 @@ export default function Dashboard() {
   const loadHistory = useCallback(async () => { try { const h=await invoke<string[]>("get_dir_history"); setDirHistory(h); if(h.length) setWorkingDir(h[0]); } catch {} }, []);
   const loadPerms = useCallback(async (t:string) => { try { setPermModes(await invoke<PermMode[]>("get_permission_modes",{cliType:t})); setSelectedPerm("default"); } catch {} }, []);
   const refresh = useCallback(async () => { try { setSessions(await invoke<SessionInfo[]>("list_sessions")); } catch {} }, []);
+  const refreshResources = useCallback(async () => { try { setResources(await invoke<ResourceStats>("get_resource_stats")); } catch {} }, []);
 
   useEffect(() => { loadConfigs(); loadHistory(); refresh(); const i=setInterval(refresh,3000); return ()=>clearInterval(i); }, [loadConfigs,loadHistory,refresh]);
+  useEffect(() => { refreshResources(); const i=setInterval(refreshResources,5000); return ()=>clearInterval(i); }, [refreshResources]);
   useEffect(() => { loadPerms(selectedCli); }, [selectedCli,loadPerms]);
   // 依据历史数据新建: 打开弹窗时预填工作目录和 CLI 类型
   useEffect(() => {
@@ -85,19 +99,41 @@ export default function Dashboard() {
   }, [showCreate]);
 
   const activeSession = sessions.find(s=>s.id===activeId);
+  const activeResource = resources?.sessions.find(s=>s.id===activeId);
 
-  // Terminal lifecycle — 固定 cols/rows 对齐 PTY, 不用 FitAddon
-  // PTY 宽度不变 → ANSI CUP 光标定位永远准确
+  // Terminal lifecycle: let xterm fill the available panel and keep PTY in sync.
   useEffect(() => {
     if (!activeId || !termContainerRef.current) return;
     const activeCliType = activeSession?.cli_type;
     if (!activeCliType) return; // 等待 session 列表加载完毕(cli_type 已知)
-    const isClaude = activeCliType === "claude";
-    const termCols = isClaude ? 120 : 80;
-    const termRows = isClaude ? 40 : 24;
-    const term = new Terminal({ cursorBlink:true, fontSize:14, fontFamily:'Menlo,"Cascadia Code",monospace', theme:{background:"#0f0f23",foreground:"#e0e0e0",cursor:"#00d4aa"}, scrollback:10000, convertEol:true, allowTransparency:false, smoothScrollDuration:0, cols: termCols, rows: termRows });
+    const isFullTerminal = FULL_TERMINAL_CLIS.has(activeCliType);
+    const container = termContainerRef.current;
+    const term = new Terminal({ cursorBlink:true, fontSize:isFullTerminal ? 13 : 14, fontFamily:'Menlo,"Cascadia Code",monospace', theme:{background:"#0f0f23",foreground:"#e0e0e0",cursor:"#00d4aa"}, scrollback:10000, convertEol:true, allowTransparency:false, smoothScrollDuration:0, cols:isFullTerminal ? 120 : 80, rows:isFullTerminal ? 40 : 24 });
+    const fitAddon = new FitAddon();
+    term.loadAddon(fitAddon);
     try{term.loadAddon(new WebglAddon());}catch{}
-    term.open(termContainerRef.current); term.focus();
+    term.open(container);
+    term.focus();
+
+    let lastSize = { cols: 0, rows: 0 };
+    let resizeRaf = 0;
+    const fitAndResize = () => {
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      resizeRaf = requestAnimationFrame(() => {
+        try {
+          fitAddon.fit();
+          const next = { cols: term.cols, rows: term.rows };
+          if (next.cols > 0 && next.rows > 0 && (next.cols !== lastSize.cols || next.rows !== lastSize.rows)) {
+            lastSize = next;
+            invoke("resize_session", { sessionId: activeId, cols: next.cols, rows: next.rows }).catch(()=>{});
+          }
+        } catch {}
+      });
+    };
+    fitAndResize();
+    const resizeObserver = new ResizeObserver(fitAndResize);
+    resizeObserver.observe(container);
+
     term.onData(d=>{ invoke("send_input",{sessionId:activeId,data:d}).catch(()=>{}); });
     let unlisten: (()=>void)|undefined;
     listen<string>(`pty:data:${activeId}`,e=>{ try{const bin=atob(e.payload);const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);term.write(bytes);}catch{} }).then(f=>{unlisten=f;});
@@ -105,26 +141,56 @@ export default function Dashboard() {
     termRef.current = term;
     // 回放历史: output_buffer 分片 → pty:data 事件流 (与实时输出走同一通道)
     invoke("replay_session_history", { sessionId: activeId }).catch(()=>{});
-    return () => { unlisten?.(); term.dispose(); };
+    return () => {
+      resizeObserver.disconnect();
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      unlisten?.();
+      term.dispose();
+    };
   }, [activeId, activeSession?.cli_type]);
 
   const handlePickDir = async () => { try { const p=await invoke<string|null>("pick_directory"); if(p){ setWorkingDir(p); await invoke("add_dir_history",{dir:p}); setDirHistory(await invoke<string[]>("get_dir_history")); } } catch {} };
-  const toggleDir = async (dir:string) => {
-    if (expandedDirs[dir]) { const next={...expandedDirs}; delete next[dir]; setExpandedDirs(next); return; }
-    try { const ds=await invoke<DirSession[]>("list_directory_sessions",{directory:dir}); setExpandedDirs({...expandedDirs,[dir]:ds}); } catch {}
-  };
+  const loadHistoryModalSessions = useCallback(async (dir:string, cliType:string) => {
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      setHistoryModalSessions(await invoke<DirSession[]>("list_directory_sessions",{directory:dir,cliType}));
+    } catch (e) {
+      setHistoryModalSessions([]);
+      setHistoryError(String(e));
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, []);
   const openHistoryModal = async (dir:string) => {
     setHistoryModalDir(dir);
-    try { setHistoryModalSessions(await invoke<DirSession[]>("list_directory_sessions",{directory:dir})); } catch { setHistoryModalSessions([]); }
+    setHistoryModalCli("claude");
+    setHistoryModalSessions([]);
+    setHistoryError("");
     setShowHistoryModal(true);
+    await loadHistoryModalSessions(dir, "claude");
+  };
+  const handleHistoryCliChange = async (cliType:string) => {
+    setHistoryModalCli(cliType);
+    if (historyModalDir) await loadHistoryModalSessions(historyModalDir, cliType);
   };
   const handleRemoveDir = async (dir:string) => {
     await invoke("remove_dir_history",{dir});
     setDirHistory(prev=>prev.filter(d=>d!==dir));
-    const next={...expandedDirs}; delete next[dir]; setExpandedDirs(next);
   };
-  const resumeSession = async (dir:string, ds:DirSession) => {
-    const sid = await invoke<string>("create_session",{cliType:"claude",workingDir:dir,cols:80,rows:24,extraArgs:["--resume",ds.id],sessionName:`Resume ${ds.id.slice(0,8)}`});
+  const resumeArgsForCli = (cliType:string, sessionId:string) => {
+    if (cliType === "codex") return ["resume", sessionId];
+    return ["--resume", sessionId];
+  };
+  const resumeSession = async (dir:string, cliType:string, ds:DirSession) => {
+    const sid = await invoke<string>("create_session",{
+      cliType,
+      workingDir:dir,
+      cols:120,
+      rows:40,
+      extraArgs:resumeArgsForCli(cliType, ds.id),
+      sessionName:`Resume ${ds.id.slice(0,8)}`,
+    });
     await refresh(); setActiveId(sid);
   };
 
@@ -175,11 +241,7 @@ export default function Dashboard() {
     <div className="dash">
       {/* ====== 左侧栏 ====== */}
       <aside className="side">
-        <div className="side-top"><h1 className="logo">⚡ CLI Remote</h1>
-          <span className={`badge badge-${remote.status === "Connected" ? "on" : remote.status === "Connecting" || remote.status === "Reconnecting" ? "pending" : "off"}`}>
-            {remote.status === "Connected" ? "🟢" : remote.status === "Connecting" ? "⏳" : remote.status === "Reconnecting" ? "🔄" : "🏠"}
-          </span>
-        </div>
+        <div className="side-top"><h1 className="logo">CLI Remote</h1></div>
         <button className="btn-add" onClick={()=>setShowCreate({})}><span className="add-icon">+</span> 新建会话</button>
 
         {/* 活跃会话 */}
@@ -187,16 +249,15 @@ export default function Dashboard() {
           <div className="sec-title">活跃会话 ({sessions.length})</div>
           {sessions.map(s=>(
             <div key={s.id} className={`sess-item ${s.id===activeId?"active":""}`} onClick={()=>setActiveId(s.id)}>
-              <span className="sess-icon">{CLI_ICONS[s.cli_type]||"❓"}</span>
               <div className="sess-body">
                 {renameId===s.id ? (
                   <input className="rename-inp" value={renameName} onChange={e=>setRenameName(e.target.value)} onBlur={()=>handleRename(s.id)} onKeyDown={e=>{if(e.key==="Enter") handleRename(s.id);}} onClick={e=>e.stopPropagation()} autoFocus />
                 ) : (
                   <span className="sess-name" onDoubleClick={e=>{e.stopPropagation();setRenameId(s.id);setRenameName(s.name);}}>{s.name||CLI_LABELS[s.cli_type]}</span>
                 )}
-                <span className="sess-path">{s.working_dir.split("\\").pop()} · {statusText(s)}</span>
+                <span className="sess-path">{CLI_LABELS[s.cli_type]||s.cli_type} · {s.working_dir.split("\\").pop()} · {statusText(s)}</span>
               </div>
-              <button className="sess-clone" onClick={e=>{e.stopPropagation();setShowCreate({cliType:s.cli_type,workingDir:s.working_dir});}} title="基于此新建">📋</button>
+              <button className="sess-clone" onClick={e=>{e.stopPropagation();setShowCreate({cliType:s.cli_type,workingDir:s.working_dir});}} title="基于此新建">+</button>
               <button className="sess-kill" onClick={e=>{e.stopPropagation();handleKill(s.id);}}>⏻</button>
             </div>
           ))}
@@ -204,41 +265,47 @@ export default function Dashboard() {
 
         {/* 文件夹/目录 */}
         <div className="dir-list">
-          <div className="sec-title">📁 文件夹</div>
+          <div className="sec-title">文件夹</div>
           {dirHistory.map(dir=>(
-            <div key={dir}>
-              <div className="dir-item">
-                <span className="dir-click" onClick={()=>toggleDir(dir)}>
-                  <span className={`dir-arrow ${expandedDirs[dir]?"open":""}`}>▸</span>
-                  <span className="dir-name">{dir.split("\\").pop()||dir}</span>
-                </span>
-                <button className="dir-hist-btn" onClick={e=>{e.stopPropagation();openHistoryModal(dir);}} title="历史记录">🕐</button>
-                <button className="dir-rm-btn" onClick={e=>{e.stopPropagation();handleRemoveDir(dir);}} title="移除">✕</button>
-              </div>
-              {expandedDirs[dir] && (
-                <div className="dir-sessions">
-                  {expandedDirs[dir].length===0 && <div className="dir-empty">无历史会话</div>}
-                  {expandedDirs[dir].map(ds=>(
-                    <div key={ds.id} className="dir-sess" onClick={()=>resumeSession(dir,ds)}>
-                      <span className="dir-sess-time">{ds.modified}</span>
-                      <span className="dir-sess-text">{ds.summary||ds.id.slice(0,12)}</span>
-                      <button className="dir-sess-new" onClick={e=>{e.stopPropagation();setShowCreate({workingDir:dir});}} title="基于此新建会话">+</button>
-                    </div>
-                  ))}
-                </div>
-              )}
+            <div key={dir} className="dir-item" onClick={()=>openHistoryModal(dir)}>
+              <span className="dir-click">
+                <span className="dir-name">{dir.split("\\").pop()||dir}</span>
+              </span>
+              <button className="dir-new-btn" onClick={e=>{e.stopPropagation();setShowCreate({workingDir:dir});}} title="新建会话">+</button>
+              <button className="dir-rm-btn" onClick={e=>{e.stopPropagation();handleRemoveDir(dir);}} title="移除">✕</button>
             </div>
           ))}
         </div>
 
         <div className="side-bot">
-          {/* 账号信息 */}
-          {username && (
-            <div className="side-account">
-              <span className="account-icon">👤</span>
-              <span className="account-name">{username}</span>
+          <div className={`resource-card ${resourceExpanded ? "expanded" : ""}`} onClick={()=>setResourceExpanded(v=>!v)} title="点击查看资源明细">
+            <div className="resource-summary">
+              <span>总占用</span>
+              <b>{fmtMem(resources?.process_memory_bytes)}</b>
+              <small>{resources?.sessions.length || 0} 会话</small>
+              <span className="resource-chevron">{resourceExpanded ? "⌃" : "⌄"}</span>
             </div>
-          )}
+            {resourceExpanded && (
+              <div className="resource-detail">
+                <div className="resource-row"><span>WebView + 主进程</span><b>{fmtMem(resources?.webview_memory_bytes)}</b></div>
+                <div className="resource-row"><span>进程合计</span><b>{fmtMem(resources?.process_memory_bytes)}</b></div>
+                <div className="resource-row"><span>会话合计</span><b>{fmtMem(resources?.sessions_memory_bytes)}</b></div>
+                {activeResource && (
+                  <div className="resource-row resource-active"><span>当前会话</span><b>{fmtMem(activeResource.memory_bytes + activeResource.output_buffer_bytes)}</b></div>
+                )}
+                {!!resources?.sessions.length && (
+                  <div className="resource-sessions">
+                    {resources.sessions.slice(0,4).map(s=>(
+                      <div key={s.id} className="resource-session" title={`${s.name} · PID ${s.pid}`}>
+                        <span>{CLI_LABELS[s.cli_type]||s.cli_type}</span>
+                        <b>{fmtMem(s.memory_bytes + s.output_buffer_bytes)}</b>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
           {/* 设备名称 + 设备ID */}
           {deviceId && (
             <div className="device-id-bar">
@@ -252,40 +319,45 @@ export default function Dashboard() {
                 </div>
               ) : (
                 <div className="dev-name-display" title="点击复制设备ID" onClick={async()=>{await navigator.clipboard.writeText(deviceId);}}>
-                  <span className="dev-label">🖥 {deviceName}</span>
+                  <span className="dev-label">{deviceName}</span>
                   <button className="dev-edit-btn" onClick={e=>{e.stopPropagation();setDeviceNameInput(deviceName);setEditDeviceName(true);}} title="重命名">✎</button>
                 </div>
               )}
               <span className="dev-val" title={deviceId}>{deviceId.slice(0,16)}...</span>
             </div>
           )}
-          {/* 连接状态 */}
-          <div className={`conn-status conn-${remote.status === "Connected" ? "on" : remote.status === "Connecting" || remote.status === "Reconnecting" ? "pending" : "off"}`}>
-            <span className={`conn-dot conn-dot-${remote.status === "Connected" ? "on" : remote.status === "Connecting" || remote.status === "Reconnecting" ? "pending" : "off"}`} />
-            <span className="conn-label">
-              {remote.status === "Connected" ? "已连接远程" : remote.status === "Connecting" ? "正在连接..." : remote.status === "Reconnecting" ? "正在重连..." : hasRemote ? "未连接远程" : "本地模式"}
-            </span>
-          </div>
-          {/* 按钮组 */}
-          <div className="side-btn-group">
-            {!hasRemote ? (
-              <button onClick={()=>setShowLogin(true)} className="btn-connect btn-login">登录远程</button>
-            ) : remote.status === "Connected" ? (
-              <button onClick={remote.disconnect} disabled={remote.loading} className="btn-connect on">断开远程</button>
-            ) : remote.status === "Connecting" || remote.status === "Reconnecting" ? (
-              <button className="btn-connect loading" disabled><span className="spinner" /> {remote.status === "Connecting" ? "连接中..." : "重连中..."}</button>
-            ) : (
-              <button onClick={remote.connect} disabled={remote.loading} className="btn-connect">连接远程</button>
-            )}
-            {hasRemote && (
-              <button onClick={handleLogout} className="btn-connect btn-logout">退出登录</button>
-            )}
-          </div>
         </div>
       </aside>
 
       {/* ====== 右侧 ====== */}
       <main className="main">
+        <nav className="top-nav">
+          <div className="nav-left">
+            <button className="nav-tab active">CLI</button>
+            <button className="nav-tab" onClick={()=>setShowCreate({})}>新建</button>
+            <button className="nav-tab" onClick={loadHistory}>文件夹</button>
+          </div>
+          <div className="nav-right">
+            {!hasRemote ? (
+              <button onClick={()=>setShowLogin(true)} className="nav-login">远程登录</button>
+            ) : (
+              <div className="nav-user">
+                <span className="nav-user-name">{username || "已登录"}</span>
+                <button onClick={handleLogout} className="nav-logout">退出登录</button>
+              </div>
+            )}
+            <label className={`control-switch ${remote.status === "Connected" ? "on" : remote.status === "Connecting" || remote.status === "Reconnecting" ? "pending" : ""}`}>
+              <input
+                type="checkbox"
+                checked={remote.status === "Connected"}
+                disabled={!hasRemote || remote.loading || remote.status === "Connecting" || remote.status === "Reconnecting"}
+                onChange={e=>{ if(e.target.checked) remote.connect(); else remote.disconnect(); }}
+              />
+              <span className="switch-track"><span className="switch-thumb" /></span>
+              <span className="switch-label">{remote.status === "Connected" ? "关闭被控" : "开启被控"}</span>
+            </label>
+          </div>
+        </nav>
         {activeSession ? (
           <div className="term-panel">
             <div className="term-topbar">
@@ -297,7 +369,7 @@ export default function Dashboard() {
         ) : (
           <div className="hero"><h2>选择 CLI 或文件夹开始</h2>
             <div className="cards">{cliConfigs.map(cfg=>{const k=cfg.executable.includes("claude")?"claude":cfg.executable.includes("codex")?"codex":cfg.executable.includes("gemini")?"gemini":"shell";
-              return <button key={k} className="card" onClick={()=>{setSelectedCli(k);setShowCreate({});}}><span className="card-icon">{CLI_ICONS[k]}</span><span className="card-name">{CLI_LABELS[k]}</span></button>;})}</div>
+              return <button key={k} className="card" onClick={()=>{setSelectedCli(k);setShowCreate({});}}><span className="card-name">{CLI_LABELS[k]}</span></button>;})}</div>
           </div>
         )}
       </main>
@@ -308,7 +380,7 @@ export default function Dashboard() {
           <div className="md" onClick={e=>e.stopPropagation()}>
             <div className="md-head"><h3>新建会话</h3><button className="md-close" onClick={()=>setShowCreate(false)}>✕</button></div>
             <div className="md-body">
-              <div className="fld"><label>CLI 类型</label><select value={selectedCli} onChange={e=>setSelectedCli(e.target.value)}>{cliConfigs.map(cfg=>{const k=cfg.executable.includes("claude")?"claude":cfg.executable.includes("codex")?"codex":cfg.executable.includes("gemini")?"gemini":"shell";return <option key={k} value={k}>{CLI_ICONS[k]} {CLI_LABELS[k]}</option>;})}</select></div>
+              <div className="fld"><label>CLI 类型</label><select value={selectedCli} onChange={e=>setSelectedCli(e.target.value)}>{cliConfigs.map(cfg=>{const k=cfg.executable.includes("claude")?"claude":cfg.executable.includes("codex")?"codex":cfg.executable.includes("gemini")?"gemini":"shell";return <option key={k} value={k}>{CLI_LABELS[k]}</option>;})}</select></div>
               {(selectedCli==="claude"||selectedCli==="codex") && permModes.length>0 && <div className="fld"><label>权限模式</label><select value={selectedPerm} onChange={e=>setSelectedPerm(e.target.value)}>{permModes.map(m=><option key={m.id} value={m.id}>{m.label} — {m.description}</option>)}</select></div>}
               <div className="fld"><label>会话名称</label><input value={sessionName} onChange={e=>setSessionName(e.target.value)} placeholder="可选" /></div>
               <div className="fld"><label>工作目录</label><div className="dir-inp"><input value={workingDir} onChange={e=>setWorkingDir(e.target.value)} placeholder="选择目录..." list="dirs" /><datalist id="dirs">{dirHistory.map(d=><option key={d} value={d} />)}</datalist><button onClick={handlePickDir} className="btn-browse-sm">浏览</button></div>
@@ -325,15 +397,24 @@ export default function Dashboard() {
       {showHistoryModal && (
         <div className="md-overlay" onClick={()=>setShowHistoryModal(false)}>
           <div className="md md-wide" onClick={e=>e.stopPropagation()}>
-            <div className="md-head"><h3>📂 {historyModalDir.split("\\").pop()} — 历史会话</h3><button className="md-close" onClick={()=>setShowHistoryModal(false)}>✕</button></div>
+            <div className="md-head"><h3>从历史会话恢复</h3><button className="md-close" onClick={()=>setShowHistoryModal(false)}>✕</button></div>
             <div className="md-body">
-              {historyModalSessions.length===0 && <div className="dir-empty">无历史记录</div>}
+              <div className="hist-dir-line"><span>目录</span><span title={historyModalDir}>{historyModalDir}</span></div>
+              <div className="fld">
+                <label>CLI 类型</label>
+                <select value={historyModalCli} onChange={e=>handleHistoryCliChange(e.target.value)}>
+                  {HISTORY_CLIS.map(k=><option key={k} value={k}>{CLI_LABELS[k]}</option>)}
+                </select>
+              </div>
+              {historyError && <div className="err">{historyError}</div>}
+              {historyLoading && <div className="dir-empty">正在读取历史记录...</div>}
+              {!historyLoading && historyModalSessions.length===0 && <div className="dir-empty">没有找到该 CLI 类型的历史记录</div>}
               {historyModalSessions.map(ds=>(
-                <div key={ds.id} className="hist-modal-item">
+                <div key={ds.id} className="hist-modal-item" onClick={async()=>{ await resumeSession(historyModalDir,historyModalCli,ds); setShowHistoryModal(false); }}>
                   <span className="hist-m-time">{ds.modified}</span>
-                  <span className="hist-m-sum" onClick={async()=>{ await resumeSession(historyModalDir,ds); setShowHistoryModal(false); }}>{ds.summary||ds.id}</span>
+                  <span className="hist-m-sum">{ds.summary||ds.id}</span>
                   <span className="hist-m-id">{ds.id.slice(0,8)}</span>
-                  <button className="hist-m-new" onClick={e=>{e.stopPropagation();setShowHistoryModal(false);setShowCreate({workingDir:historyModalDir});}}>基于此新建</button>
+                  <button className="hist-m-new" onClick={e=>{e.stopPropagation();setShowHistoryModal(false);setShowCreate({cliType:historyModalCli,workingDir:historyModalDir});}}>新建</button>
                 </div>
               ))}
             </div>

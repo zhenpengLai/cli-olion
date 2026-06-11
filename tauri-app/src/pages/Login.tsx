@@ -3,9 +3,25 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import "./Login.css";
 
+const DEFAULT_SERVER_URL = "http://10.0.2.2:3000";
+
+function getInitialServerUrl() {
+  const saved = localStorage.getItem("serverUrl");
+  if (
+    !saved ||
+    saved === "http://localhost:3000" ||
+    saved === "https://localhost:3000" ||
+    saved === "http://127.0.0.1:3000" ||
+    saved === "https://127.0.0.1:3000"
+  ) {
+    return DEFAULT_SERVER_URL;
+  }
+  return saved;
+}
+
 export default function Login() {
   const [form, setForm] = useState({
-    serverUrl: "http://localhost:3000",
+    serverUrl: getInitialServerUrl(),
     username: "",
     password: "",
   });

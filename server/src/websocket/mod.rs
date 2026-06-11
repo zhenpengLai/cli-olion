@@ -5,6 +5,6 @@
 //! - `device_handler.rs` — 被控端 WS 处理
 //! - `app_handler.rs` — 控制端 WS 处理
 
-pub mod hub;
-pub mod device_handler;
 pub mod app_handler;
+pub mod device_handler;
+pub mod hub;

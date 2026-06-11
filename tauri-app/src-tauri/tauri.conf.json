@@ -11,7 +11,15 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [],
+    "windows": [
+      {
+        "title": "CLI Remote",
+        "width": 390,
+        "height": 844,
+        "resizable": true,
+        "fullscreen": false
+      }
+    ],
     "security": {
       "csp": null
     }
@@ -28,9 +36,6 @@
     ],
     "android": {
       "minSdkVersion": 26
-    },
-    "ios": {
-      "minimumSystemVersion": "13.0"
     }
   }
 }

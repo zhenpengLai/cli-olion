@@ -7,6 +7,11 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{mpsc, RwLock};
 
+/// 每个 WebSocket 连接允许排队的待发送消息数。
+///
+/// 终端输出可能非常密集，使用有界队列避免慢客户端导致服务器内存无限增长。
+pub const WS_CHANNEL_CAPACITY: usize = 1024;
+
 /// WebSocket 消息 — 控制消息走 Text，数据流走 Binary
 #[derive(Debug, Clone)]
 pub enum WsMessage {
@@ -15,15 +20,19 @@ pub enum WsMessage {
 }
 
 impl WsMessage {
-    pub fn text(s: impl Into<String>) -> Self { WsMessage::Text(s.into()) }
-    pub fn binary(data: Vec<u8>) -> Self { WsMessage::Binary(data) }
+    pub fn text(s: impl Into<String>) -> Self {
+        WsMessage::Text(s.into())
+    }
+    pub fn binary(data: Vec<u8>) -> Self {
+        WsMessage::Binary(data)
+    }
 }
 
 /// 设备连接发送器
-pub type DeviceSender = mpsc::UnboundedSender<WsMessage>;
+pub type DeviceSender = mpsc::Sender<WsMessage>;
 
 /// App 连接发送器
-pub type AppSender = mpsc::UnboundedSender<WsMessage>;
+pub type AppSender = mpsc::Sender<WsMessage>;
 
 /// WebSocket 连接管理器
 ///
@@ -106,44 +115,81 @@ impl ConnectionManager {
 
     /// 发送消息到指定设备
     pub async fn send_to_device(&self, device_id: &str, msg: WsMessage) -> Result<(), SendError> {
-        let senders = self.device_senders.read().await;
-        let sender = senders.get(device_id).ok_or(SendError::DeviceNotFound)?;
-        sender.send(msg).map_err(|_| SendError::ChannelClosed)?;
+        let sender = {
+            let senders = self.device_senders.read().await;
+            senders
+                .get(device_id)
+                .cloned()
+                .ok_or(SendError::DeviceNotFound)?
+        };
+        sender
+            .send(msg)
+            .await
+            .map_err(|_| SendError::ChannelClosed)?;
         Ok(())
     }
 
     /// 发送文本消息到指定设备 (便捷方法)
-    pub async fn send_text_to_device(&self, device_id: &str, text: impl Into<String>) -> Result<(), SendError> {
+    pub async fn send_text_to_device(
+        &self,
+        device_id: &str,
+        text: impl Into<String>,
+    ) -> Result<(), SendError> {
         self.send_to_device(device_id, WsMessage::text(text)).await
     }
 
     /// 发送消息到指定 App
     pub async fn send_to_app(&self, app_conn_id: &str, msg: WsMessage) -> Result<(), SendError> {
-        let senders = self.app_senders.read().await;
-        let sender = senders.get(app_conn_id).ok_or(SendError::AppNotFound)?;
-        sender.send(msg).map_err(|_| SendError::ChannelClosed)?;
+        let sender = {
+            let senders = self.app_senders.read().await;
+            senders
+                .get(app_conn_id)
+                .cloned()
+                .ok_or(SendError::AppNotFound)?
+        };
+        sender
+            .send(msg)
+            .await
+            .map_err(|_| SendError::ChannelClosed)?;
         Ok(())
     }
 
     /// 发送文本消息到指定 App (便捷方法)
-    pub async fn send_text_to_app(&self, app_conn_id: &str, text: impl Into<String>) -> Result<(), SendError> {
+    pub async fn send_text_to_app(
+        &self,
+        app_conn_id: &str,
+        text: impl Into<String>,
+    ) -> Result<(), SendError> {
         self.send_to_app(app_conn_id, WsMessage::text(text)).await
     }
 
     /// 广播消息到订阅某个设备的所有 App
-    pub async fn broadcast_to_device_subscribers(
-        &self,
-        device_id: &str,
-        msg: WsMessage,
-    ) {
-        let subs = self.device_subscribers.read().await;
-        if let Some(app_ids) = subs.get(device_id) {
+    pub async fn broadcast_to_device_subscribers(&self, device_id: &str, msg: WsMessage) {
+        let targets = {
+            let subs = self.device_subscribers.read().await;
+            let Some(app_ids) = subs.get(device_id) else {
+                return;
+            };
             let senders = self.app_senders.read().await;
-            for app_id in app_ids {
-                if let Some(sender) = senders.get(app_id) {
-                    if sender.send(msg.clone()).is_err() {
-                        tracing::warn!("Failed to send to app {} (channel closed)", app_id);
-                    }
+            app_ids
+                .iter()
+                .filter_map(|app_id| {
+                    senders
+                        .get(app_id)
+                        .cloned()
+                        .map(|sender| (app_id.clone(), sender))
+                })
+                .collect::<Vec<_>>()
+        };
+
+        for (app_id, sender) in targets {
+            match sender.try_send(msg.clone()) {
+                Ok(()) => {}
+                Err(mpsc::error::TrySendError::Full(_)) => {
+                    tracing::warn!("Dropping WS message for slow app {}", app_id);
+                }
+                Err(mpsc::error::TrySendError::Closed(_)) => {
+                    tracing::warn!("Failed to send to app {} (channel closed)", app_id);
                 }
             }
         }
@@ -151,7 +197,8 @@ impl ConnectionManager {
 
     /// 广播文本消息到订阅者 (便捷方法)
     pub async fn broadcast_text_to_subscribers(&self, device_id: &str, text: impl Into<String>) {
-        self.broadcast_to_device_subscribers(device_id, WsMessage::text(text)).await
+        self.broadcast_to_device_subscribers(device_id, WsMessage::text(text))
+            .await
     }
 
     /// 检查设备是否在线
@@ -214,7 +261,7 @@ mod tests {
         let hub = ConnectionManager::new();
         assert_eq!(hub.device_count().await, 0);
 
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(WS_CHANNEL_CAPACITY);
         hub.register_device("dev-1".into(), tx).await;
         assert_eq!(hub.device_count().await, 1);
         assert!(hub.is_device_online("dev-1").await);
@@ -229,7 +276,7 @@ mod tests {
         let hub = ConnectionManager::new();
         assert_eq!(hub.app_count().await, 0);
 
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(WS_CHANNEL_CAPACITY);
         hub.register_app("app-1".into(), tx).await;
         assert_eq!(hub.app_count().await, 1);
 
@@ -242,7 +289,7 @@ mod tests {
         let hub = ConnectionManager::new();
 
         // 注册 App
-        let (app_tx, mut app_rx) = mpsc::unbounded_channel::<WsMessage>();
+        let (app_tx, mut app_rx) = mpsc::channel::<WsMessage>(WS_CHANNEL_CAPACITY);
         hub.register_app("app-1".into(), app_tx).await;
 
         // 订阅设备
@@ -250,7 +297,8 @@ mod tests {
         assert_eq!(hub.subscriber_count("dev-1").await, 1);
 
         // 广播消息
-        hub.broadcast_text_to_subscribers("dev-1", r#"{"type":"event","data":"hello"}"#).await;
+        hub.broadcast_text_to_subscribers("dev-1", r#"{"type":"event","data":"hello"}"#)
+            .await;
 
         let received = app_rx.recv().await;
         assert!(received.is_some());
@@ -264,7 +312,7 @@ mod tests {
     async fn test_unsubscribe_cleans_up() {
         let hub = ConnectionManager::new();
 
-        let (tx, _rx) = mpsc::unbounded_channel::<WsMessage>();
+        let (tx, _rx) = mpsc::channel::<WsMessage>(WS_CHANNEL_CAPACITY);
         hub.register_app("app-1".into(), tx).await;
 
         hub.subscribe_device("app-1", "dev-1").await;
@@ -278,7 +326,7 @@ mod tests {
     async fn test_send_to_device() {
         let hub = ConnectionManager::new();
 
-        let (tx, mut rx) = mpsc::unbounded_channel::<WsMessage>();
+        let (tx, mut rx) = mpsc::channel::<WsMessage>(WS_CHANNEL_CAPACITY);
         hub.register_device("dev-1".into(), tx).await;
 
         let result = hub.send_text_to_device("dev-1", r#"{"type":"ping"}"#).await;
@@ -313,11 +361,12 @@ mod tests {
     async fn test_binary_message_relay() {
         let hub = ConnectionManager::new();
 
-        let (app_tx, mut app_rx) = mpsc::unbounded_channel::<WsMessage>();
+        let (app_tx, mut app_rx) = mpsc::channel::<WsMessage>(WS_CHANNEL_CAPACITY);
         hub.register_app("app-1".into(), app_tx).await;
         hub.subscribe_device("app-1", "dev-1").await;
 
-        hub.broadcast_to_device_subscribers("dev-1", WsMessage::binary(vec![0x01, 0x02, 0x03])).await;
+        hub.broadcast_to_device_subscribers("dev-1", WsMessage::binary(vec![0x01, 0x02, 0x03]))
+            .await;
 
         let received = app_rx.recv().await;
         assert!(received.is_some());
@@ -331,8 +380,8 @@ mod tests {
     async fn test_unregister_app_cleans_subscriptions() {
         let hub = ConnectionManager::new();
 
-        let (tx1, _rx1) = mpsc::unbounded_channel();
-        let (tx2, _rx2) = mpsc::unbounded_channel();
+        let (tx1, _rx1) = mpsc::channel(WS_CHANNEL_CAPACITY);
+        let (tx2, _rx2) = mpsc::channel(WS_CHANNEL_CAPACITY);
         hub.register_app("app-1".into(), tx1).await;
         hub.register_app("app-2".into(), tx2).await;
 
@@ -352,8 +401,8 @@ mod tests {
     async fn test_multiple_devices() {
         let hub = ConnectionManager::new();
 
-        let (tx1, _rx1) = mpsc::unbounded_channel();
-        let (tx2, _rx2) = mpsc::unbounded_channel();
+        let (tx1, _rx1) = mpsc::channel(WS_CHANNEL_CAPACITY);
+        let (tx2, _rx2) = mpsc::channel(WS_CHANNEL_CAPACITY);
         hub.register_device("dev-1".into(), tx1).await;
         hub.register_device("dev-2".into(), tx2).await;
 
@@ -371,7 +420,7 @@ mod tests {
     async fn test_channel_closed_on_send() {
         let hub = ConnectionManager::new();
 
-        let (tx, rx) = mpsc::unbounded_channel::<WsMessage>();
+        let (tx, rx) = mpsc::channel::<WsMessage>(WS_CHANNEL_CAPACITY);
         hub.register_device("dev-1".into(), tx).await;
 
         // 关闭接收端

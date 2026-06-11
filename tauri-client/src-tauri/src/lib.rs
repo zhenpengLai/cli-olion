@@ -7,8 +7,8 @@
 
 use tauri::Manager;
 
-mod commands;
 mod cli;
+mod commands;
 mod remote;
 
 /// 全局 CLI 状态
@@ -22,8 +22,7 @@ pub fn run() {
     // 初始化日志 (输出到 stderr, tauri dev 可见)
     tracing_subscriber::fmt()
         .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "info".into()),
+            tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .with_target(false)
         .init();
@@ -66,6 +65,7 @@ pub fn run() {
             commands::remote::start_remote_connection,
             commands::remote::stop_remote_connection,
             commands::remote::get_connection_status,
+            commands::resources::get_resource_stats,
             commands::ui::pick_directory,
             commands::ui::add_dir_history,
             commands::ui::get_dir_history,

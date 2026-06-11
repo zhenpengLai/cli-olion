@@ -7,7 +7,11 @@
 .dc-create-btn { padding:8px 16px; background:var(--accent); color:#000; border:none; border-radius:6px; font-size:13px; font-weight:600; cursor:pointer; white-space:nowrap; }
 
 .dc-section { padding:4px 0; }
+.dc-sec-row { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-right:12px; }
 .dc-sec-title { padding:8px 16px 4px; font-size:11px; color:var(--text-secondary); text-transform:uppercase; letter-spacing:1px; }
+.dc-refresh { width:28px; height:28px; display:flex; align-items:center; justify-content:center; background:transparent; border:1px solid var(--border); border-radius:6px; color:var(--text-secondary); font-size:14px; cursor:pointer; }
+.dc-refresh:hover { border-color:var(--accent); color:var(--accent); }
+.dc-refresh:disabled { opacity:.5; cursor:default; }
 .dc-sess { display:flex; align-items:center; gap:10px; padding:12px 16px; cursor:pointer; border-left:3px solid transparent; }
 .dc-sess:hover { background:rgba(255,255,255,.03); }
 .dc-sess.status_running { border-left-color:var(--accent); }
@@ -17,10 +21,21 @@
 .dc-sess-status { font-size:10px; color:var(--accent); }
 
 .dc-empty { padding:16px; color:var(--text-secondary); font-size:13px; text-align:center; }
-.dc-dir { display:flex; align-items:center; gap:6px; padding:10px 16px; cursor:pointer; font-size:14px; }
+.dc-dir { display:flex; align-items:center; gap:8px; padding:10px 16px; cursor:pointer; font-size:14px; }
 .dc-dir:hover { background:rgba(255,255,255,.03); }
-.dc-dir-name { font-weight:500; }
-.dc-dir-sess { display:flex; gap:8px; padding:8px 16px 8px 38px; cursor:pointer; font-size:12px; }
-.dc-dir-sess:hover { background:rgba(0,212,170,.06); }
+.dc-dir-icon { width:18px; flex-shrink:0; line-height:1; }
+.dc-dir-name { font-weight:500; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .dc-ds-time { color:var(--text-secondary); white-space:nowrap; }
 .dc-ds-text { color:var(--accent); overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.dc-ds-id { color:var(--text-secondary); font-family:monospace; font-size:10px; flex-shrink:0; }
+
+.dc-modal-overlay { position:fixed; inset:0; z-index:20; display:flex; align-items:flex-end; justify-content:center; background:rgba(0,0,0,.6); padding:12px; }
+.dc-modal { width:100%; max-height:82vh; overflow-y:auto; background:var(--bg-secondary); border:1px solid var(--border); border-radius:14px 14px 10px 10px; padding:14px; display:flex; flex-direction:column; gap:12px; }
+.dc-modal-head { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.dc-modal-head h3 { margin:0; font-size:16px; font-weight:600; }
+.dc-modal-head button { width:32px; height:32px; background:transparent; border:1px solid var(--border); border-radius:8px; color:var(--text-secondary); font-size:16px; cursor:pointer; }
+.dc-history-dir { display:flex; align-items:center; gap:8px; padding:10px 12px; background:var(--bg-primary); border:1px solid var(--border); border-radius:8px; color:var(--text-secondary); font-size:12px; min-width:0; }
+.dc-history-dir span:last-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dc-history-select { width:100%; padding:10px; background:var(--bg-primary); border:1px solid var(--border); border-radius:8px; color:var(--text-primary); font-size:14px; }
+.dc-history-item { display:flex; align-items:center; gap:8px; padding:10px 12px; background:var(--bg-primary); border:1px solid var(--border); border-radius:8px; cursor:pointer; font-size:12px; }
+.dc-history-item:hover { border-color:var(--accent); }

@@ -32,11 +32,7 @@ pub async fn app_ws_handler(
 }
 
 /// 控制端 WebSocket 连接生命周期
-async fn handle_app_socket(
-    socket: WebSocket,
-    params: AppConnectParams,
-    state: Arc<AppState>,
-) {
+async fn handle_app_socket(socket: WebSocket, params: AppConnectParams, state: Arc<AppState>) {
     let hub = state.ws_hub.clone();
 
     // 1. 验证 JWT
@@ -50,22 +46,16 @@ async fn handle_app_socket(
 
     // 2. 生成唯一 app_conn_id
     let app_conn_id = uuid::Uuid::new_v4().to_string();
-    tracing::info!(
-        "App connected: {} (user: {})",
-        app_conn_id,
-        claims.username
-    );
+    tracing::info!("App connected: {} (user: {})", app_conn_id, claims.username);
 
     // 3. 创建消息通道并注册到 Hub
-    let (tx, mut rx) = mpsc::unbounded_channel::<WsMessage>();
+    let (tx, mut rx) = mpsc::channel::<WsMessage>(crate::websocket::hub::WS_CHANNEL_CAPACITY);
     hub.register_app(app_conn_id.clone(), tx).await;
 
     // 4. 拆分 WebSocket
     let (mut ws_sender, mut ws_receiver) = socket.split();
 
     let app_id_send = app_conn_id.clone();
-    let hub_send = hub.clone();
-
     // 发送任务
     let mut send_task = tokio::spawn(async move {
         loop {
@@ -122,16 +112,20 @@ async fn handle_app_socket(
                             ..
                         }) => {
                             let result = crate::relay::forwarder::forward_command(
-                                &hub_recv, &state_recv.db_pool, &state_recv.pending_requests,
-                                &claims.sub, &app_id_recv, &target_device, &request_id, &text_str,
-                            ).await;
+                                &hub_recv,
+                                &state_recv.db_pool,
+                                &state_recv.pending_requests,
+                                &claims.sub,
+                                &app_id_recv,
+                                &target_device,
+                                &request_id,
+                                &text_str,
+                                state_recv.config.request_ttl_secs,
+                            )
+                            .await;
 
                             if let Err(e) = result {
-                                tracing::warn!(
-                                    "Forward error for request {}: {:?}",
-                                    request_id,
-                                    e
-                                );
+                                tracing::warn!("Forward error for request {}: {:?}", request_id, e);
                                 // 向 App 返回错误
                                 let err_msg = e.to_rpc_error(payload.id);
                                 if let Ok(json) = err_msg.to_json() {

@@ -2,9 +2,9 @@
 //!
 //! 提供目录选择对话框、工作目录历史记录等功能。
 
+use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 use tauri_plugin_store::StoreExt;
-use serde::{Deserialize, Serialize};
 
 /// 打开目录选择对话框，返回所选路径
 #[tauri::command]
@@ -36,7 +36,10 @@ pub async fn add_dir_history(app: AppHandle, dir: String) -> Result<(), String> 
     // 最多保留 20 条
     history.truncate(20);
 
-    store.set("dir_history", serde_json::to_value(&history).unwrap_or_default());
+    store.set(
+        "dir_history",
+        serde_json::to_value(&history).unwrap_or_default(),
+    );
     store.save().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -63,7 +66,10 @@ pub async fn remove_dir_history(app: AppHandle, dir: String) -> Result<(), Strin
         .and_then(|v| serde_json::from_value(v.clone()).ok())
         .unwrap_or_default();
     history.retain(|d| d != &dir);
-    store.set("dir_history", serde_json::to_value(&history).unwrap_or_default());
+    store.set(
+        "dir_history",
+        serde_json::to_value(&history).unwrap_or_default(),
+    );
     store.save().map_err(|e| e.to_string())?;
     Ok(())
 }
@@ -111,20 +117,37 @@ pub async fn get_permission_modes(cli_type: String) -> Result<Vec<CliPermissionM
             CliPermissionMode {
                 id: "default".into(),
                 label: "默认模式".into(),
-                description: "Codex CLI 标准模式".into(),
+                description: "Codex CLI 标准交互模式".into(),
                 args: vec![],
             },
             CliPermissionMode {
-                id: "auto".into(),
-                label: "自动批准".into(),
-                description: "使用 --approval-mode auto 自动批准操作".into(),
-                args: vec!["--approval-mode".into(), "auto".into()],
+                id: "workspace-write".into(),
+                label: "工作区写入".into(),
+                description: "允许在工作区内修改文件，按需请求批准".into(),
+                args: vec![
+                    "--sandbox".into(),
+                    "workspace-write".into(),
+                    "--ask-for-approval".into(),
+                    "on-request".into(),
+                ],
             },
             CliPermissionMode {
-                id: "yolo".into(),
-                label: "YOLO 模式".into(),
-                description: "跳过所有安全检查（⚠️ 高风险）".into(),
-                args: vec!["--yolo".into()],
+                id: "read-only".into(),
+                label: "只读沙盒".into(),
+                description: "只允许读取和分析，不允许写入文件".into(),
+                args: vec!["--sandbox".into(), "read-only".into()],
+            },
+            CliPermissionMode {
+                id: "never-ask".into(),
+                label: "不请求批准".into(),
+                description: "不弹出批准请求，失败直接返回给 Codex".into(),
+                args: vec!["--ask-for-approval".into(), "never".into()],
+            },
+            CliPermissionMode {
+                id: "danger-full-access".into(),
+                label: "全权限危险模式".into(),
+                description: "跳过批准和沙盒（高风险，仅限受信任环境）".into(),
+                args: vec!["--dangerously-bypass-approvals-and-sandbox".into()],
             },
         ]),
         _ => Ok(vec![CliPermissionMode {
@@ -158,6 +181,23 @@ mod tests {
             },
         ];
         assert_eq!(modes.len(), 2);
-        assert!(modes[1].args.contains(&"--dangerously-skip-permissions".into()));
+        assert!(modes[1]
+            .args
+            .contains(&"--dangerously-skip-permissions".into()));
+    }
+
+    #[tokio::test]
+    async fn test_codex_permission_modes_use_supported_flags() {
+        let modes = get_permission_modes("codex".into()).await.unwrap();
+        let args: Vec<&str> = modes
+            .iter()
+            .flat_map(|mode| mode.args.iter().map(|arg| arg.as_str()))
+            .collect();
+
+        assert!(args.contains(&"--sandbox"));
+        assert!(args.contains(&"--ask-for-approval"));
+        assert!(args.contains(&"--dangerously-bypass-approvals-and-sandbox"));
+        assert!(!args.contains(&"--approval-mode"));
+        assert!(!args.contains(&"--yolo"));
     }
 }

@@ -7,7 +7,12 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "android:init": "tauri android init",
+    "android:dev": "tauri android dev",
+    "android:dev:device": "tauri android dev --host",
+    "android:studio": "tauri android dev --open --host",
+    "android:build:debug": "tauri android build --debug --apk"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
