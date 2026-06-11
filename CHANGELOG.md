@@ -14,6 +14,8 @@ a release.
   update notes synchronized.
 - Added explicit client modes for LAN server, LAN controlled terminal, and
   internet controlled terminal operation.
+- Added a remote controller desktop mode for logging in and controlling other
+  devices on the same account.
 
 ### Performance
 

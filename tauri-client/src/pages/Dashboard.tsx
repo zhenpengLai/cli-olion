@@ -17,6 +17,8 @@ interface LanPeer { id:string; name:string; addr:string; connected_at:string; }
 interface LanHostInfo { status:"stopped"|"running"; bind_addr?:string|null; access_code?:string|null; peers:LanPeer[]; }
 interface LanClientInfo { status:"disconnected"|"connecting"|"connected"; server_url?:string|null; client_name:string; }
 interface LanSessionInfo { peer_id:string; peer_name:string; id:string; name:string; cli_type:string; status:string; working_dir:string; created_at:string; exit_code:number|null; }
+interface RemoteDevice { device_id:string; device_name:string; online:boolean; last_seen:string; created_at?:string; }
+interface RemoteSessionInfo { device_id:string; device_name:string; id:string; name:string; cli_type:string; status:string; working_dir:string; created_at:string; exit_code:number|null; }
 function runtime(s: SessionInfo): string {
   try { const start = new Date(s.created_at).getTime();
     const end = (s.status==="exited"||s.status==="killed") ? Date.now() : Date.now();
@@ -34,9 +36,12 @@ function fmtMem(bytes?: number): string {
   if (value < 1024 * 1024) return `${Math.max(1, Math.round(value / 1024))} KB`;
   return `${(value / 1024 / 1024).toFixed(value > 100 * 1024 * 1024 ? 0 : 1)} MB`;
 }
+function readFrameU32(frame: Uint8Array, offset: number): number {
+  return ((frame[offset] << 24) >>> 0) | (frame[offset + 1] << 16) | (frame[offset + 2] << 8) | frame[offset + 3];
+}
 interface DirSession { id: string; modified: string; summary: string; cli_type?: string; }
 interface PermMode { id: string; label: string; description: string; args: string[]; }
-type ClientMode = "lan_server" | "lan_controlled" | "remote_controlled";
+type ClientMode = "lan_server" | "lan_controlled" | "remote_controlled" | "remote_controller";
 
 const CLI_LABELS: Record<string, string> = { claude: "Claude Code", codex: "Codex CLI", gemini: "Gemini CLI", shell: "Local Shell" };
 const FULL_TERMINAL_CLIS = new Set(["claude", "codex"]);
@@ -76,6 +81,12 @@ export default function Dashboard() {
   const [lanClientName, setLanClientName] = useState("");
   const [lanError, setLanError] = useState("");
   const [activeLan, setActiveLan] = useState<LanSessionInfo | null>(null);
+  const [remoteDevices, setRemoteDevices] = useState<RemoteDevice[]>([]);
+  const [remoteSessions, setRemoteSessions] = useState<RemoteSessionInfo[]>([]);
+  const [activeRemote, setActiveRemote] = useState<RemoteSessionInfo | null>(null);
+  const [selectedRemoteDevice, setSelectedRemoteDevice] = useState<string>("");
+  const [remoteControlConnected, setRemoteControlConnected] = useState(false);
+  const [remoteControlError, setRemoteControlError] = useState("");
 
   const [hasRemote, setHasRemote] = useState(false);
   const [loginForm, setLoginForm] = useState({ server: "https://localhost:3000", user: "", pass: "" });
@@ -89,11 +100,17 @@ export default function Dashboard() {
 
   const termRef = useRef<Terminal | null>(null);
   const termContainerRef = useRef<HTMLDivElement | null>(null);
+  const remoteControlWsRef = useRef<WebSocket | null>(null);
+  const remoteSessionListReqRef = useRef("");
+  const activeRemoteRef = useRef<RemoteSessionInfo | null>(null);
+  const remoteDevicesRef = useRef<RemoteDevice[]>([]);
 
   useEffect(() => { (async () => { try { const t=await invoke<string|null>("get_token"); const u=await invoke<string|null>("get_server_url"); setHasRemote(!!(t&&u)); } catch{} })(); }, []);
   useEffect(() => { (async () => { try { setDeviceId(await invoke<string>("get_device_id")); } catch{} })(); }, []);
   useEffect(() => { (async () => { try { const u=await invoke<string|null>("get_username"); if(u)setUsername(u); } catch{} })(); }, [hasRemote]);
   useEffect(() => { if(deviceId)setDeviceName(deviceId.slice(0,8)); }, [deviceId]);
+  useEffect(() => { activeRemoteRef.current = activeRemote; }, [activeRemote]);
+  useEffect(() => { remoteDevicesRef.current = remoteDevices; }, [remoteDevices]);
 
   const loadConfigs = useCallback(async () => { try { setCliConfigs(await invoke<CliConfig[]>("get_cli_configs")); } catch {} }, []);
   const loadHistory = useCallback(async () => { try { const h=await invoke<string[]>("get_dir_history"); setDirHistory(h); if(h.length) setWorkingDir(h[0]); } catch {} }, []);
@@ -115,10 +132,38 @@ export default function Dashboard() {
       }
     } catch {}
   }, []);
+  const remoteServerBase = useCallback(async () => {
+    const server = await invoke<string|null>("get_server_url");
+    const token = await invoke<string|null>("get_token");
+    if (!server || !token) throw new Error("请先登录远程账号");
+    return { server, token };
+  }, []);
+  const refreshRemoteDevices = useCallback(async () => {
+    if (!hasRemote) {
+      setRemoteDevices([]);
+      return;
+    }
+    try {
+      const { server, token } = await remoteServerBase();
+      const resp = await fetch(`${server}/api/devices`, { headers: { Authorization: `Bearer ${token}` } });
+      if (!resp.ok) throw new Error("读取远程设备失败");
+      const devices = await resp.json() as RemoteDevice[];
+      setRemoteDevices(devices);
+      setSelectedRemoteDevice(prev => prev || devices.find(d=>d.online && d.device_id!==deviceId)?.device_id || devices.find(d=>d.online)?.device_id || "");
+    } catch (e) {
+      setRemoteControlError(String(e));
+    }
+  }, [deviceId, hasRemote, remoteServerBase]);
 
   useEffect(() => { loadConfigs(); loadHistory(); refresh(); const i=setInterval(refresh,3000); return ()=>clearInterval(i); }, [loadConfigs,loadHistory,refresh]);
   useEffect(() => { refreshResources(); const i=setInterval(refreshResources,5000); return ()=>clearInterval(i); }, [refreshResources]);
   useEffect(() => { refreshLan(); const i=setInterval(refreshLan,3000); return ()=>clearInterval(i); }, [refreshLan]);
+  useEffect(() => {
+    if (clientMode !== "remote_controller") return;
+    refreshRemoteDevices();
+    const i = setInterval(refreshRemoteDevices, 5000);
+    return () => clearInterval(i);
+  }, [clientMode, refreshRemoteDevices]);
   useEffect(() => {
     let unlistenPeers: (()=>void)|undefined;
     let unlistenClient: (()=>void)|undefined;
@@ -136,15 +181,109 @@ export default function Dashboard() {
     }
   }, [showCreate]);
 
+  const sendRemoteControl = useCallback((data:any) => {
+    if (remoteControlWsRef.current?.readyState === WebSocket.OPEN) {
+      remoteControlWsRef.current.send(JSON.stringify(data));
+    }
+  }, []);
+  const sendRemoteCommand = useCallback((device:string, method:string, params:any = {}, requestId?:string) => {
+    const id = Date.now();
+    const rid = requestId || `${method}:${id}:${Math.floor(Math.random()*1000)}`;
+    sendRemoteControl({type:"command",target_device:device,request_id:rid,id,method,params});
+    return rid;
+  }, [sendRemoteControl]);
+
+  useEffect(() => {
+    if (clientMode !== "remote_controller" || !hasRemote || !selectedRemoteDevice) return;
+    let closed = false;
+    (async () => {
+      try {
+        const { server, token } = await remoteServerBase();
+        if (closed) return;
+        const wsUrl = `${server.replace("https://","wss://").replace("http://","ws://")}/ws/app?token=${encodeURIComponent(token)}`;
+        const ws = new WebSocket(wsUrl);
+        ws.binaryType = "arraybuffer";
+        remoteControlWsRef.current = ws;
+        ws.onopen = () => {
+          setRemoteControlConnected(true);
+          setRemoteControlError("");
+          ws.send(JSON.stringify({type:"subscribe",device_id:selectedRemoteDevice}));
+          const requestId = `remote-session-list:${Date.now()}`;
+          remoteSessionListReqRef.current = requestId;
+          ws.send(JSON.stringify({type:"command",target_device:selectedRemoteDevice,request_id:requestId,id:Date.now(),method:"session/list",params:{}}));
+        };
+        ws.onclose = () => {
+          setRemoteControlConnected(false);
+          if (remoteControlWsRef.current === ws) remoteControlWsRef.current = null;
+        };
+        ws.onerror = () => setRemoteControlError("远程控制连接失败");
+        ws.onmessage = (event) => {
+          if (event.data instanceof ArrayBuffer) {
+            const frame = new Uint8Array(event.data);
+            const currentRemote = activeRemoteRef.current;
+            if (!currentRemote || frame.length < 9) return;
+            const frameType = frame[0];
+            if (frameType !== 0x01 && frameType !== 0x02) return;
+            const sidLen = readFrameU32(frame, 1);
+            const sidStart = 5;
+            const sidEnd = sidStart + sidLen;
+            if (sidEnd + 4 > frame.length) return;
+            const sid = new TextDecoder().decode(frame.subarray(sidStart, sidEnd));
+            if (sid !== currentRemote.id) return;
+            const dataLen = readFrameU32(frame, sidEnd);
+            const dataStart = sidEnd + 4;
+            if (dataStart + dataLen > frame.length) return;
+            termRef.current?.write(frame.subarray(dataStart, dataStart + dataLen));
+            return;
+          }
+          try {
+            const msg = JSON.parse(event.data);
+            if (msg.type !== "response" || !msg.payload) return;
+            if (msg.request_id === remoteSessionListReqRef.current && Array.isArray(msg.payload.result)) {
+              const next = (msg.payload.result as any[]).map(s=>({
+                device_id:selectedRemoteDevice,
+                device_name:remoteDevicesRef.current.find(d=>d.device_id===selectedRemoteDevice)?.device_name || selectedRemoteDevice,
+                id:s.id,
+                name:s.name || s.cli_type,
+                cli_type:s.cli_type,
+                status:s.status,
+                working_dir:s.working_dir,
+                created_at:s.created_at || "",
+                exit_code:s.exit_code ?? null,
+              }));
+              setRemoteSessions(next);
+              return;
+            }
+          } catch {}
+        };
+      } catch (e) {
+        setRemoteControlError(String(e));
+      }
+    })();
+    return () => {
+      closed = true;
+      const ws = remoteControlWsRef.current;
+      if (ws?.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({type:"unsubscribe",device_id:selectedRemoteDevice}));
+      }
+      ws?.close();
+      remoteControlWsRef.current = null;
+      setRemoteControlConnected(false);
+      setRemoteSessions([]);
+      setActiveRemote(null);
+    };
+  }, [clientMode, hasRemote, remoteServerBase, selectedRemoteDevice]);
+
   const activeSession = sessions.find(s=>s.id===activeId);
   const activeResource = resources?.sessions.find(s=>s.id===activeId);
 
   // Terminal lifecycle: let xterm fill the available panel and keep PTY in sync.
   useEffect(() => {
     const currentLan = activeLan;
+    const currentRemote = activeRemote;
     const currentLocalId = activeId;
-    if ((!currentLocalId && !currentLan) || !termContainerRef.current) return;
-    const activeCliType = currentLan?.cli_type || activeSession?.cli_type;
+    if ((!currentLocalId && !currentLan && !currentRemote) || !termContainerRef.current) return;
+    const activeCliType = currentRemote?.cli_type || currentLan?.cli_type || activeSession?.cli_type;
     if (!activeCliType) return; // 等待 session 列表加载完毕(cli_type 已知)
     const isFullTerminal = FULL_TERMINAL_CLIS.has(activeCliType);
     const container = termContainerRef.current;
@@ -165,7 +304,9 @@ export default function Dashboard() {
           const next = { cols: term.cols, rows: term.rows };
           if (next.cols > 0 && next.rows > 0 && (next.cols !== lastSize.cols || next.rows !== lastSize.rows)) {
             lastSize = next;
-            if (currentLan) {
+            if (currentRemote) {
+              sendRemoteCommand(currentRemote.device_id, "session/resize", {session_id:currentRemote.id, cols:next.cols, rows:next.rows});
+            } else if (currentLan) {
               invoke("lan_resize_session", { peerId: currentLan.peer_id, sessionId: currentLan.id, cols: next.cols, rows: next.rows }).catch(()=>{});
             } else {
               invoke("resize_session", { sessionId: currentLocalId, cols: next.cols, rows: next.rows }).catch(()=>{});
@@ -179,19 +320,24 @@ export default function Dashboard() {
     resizeObserver.observe(container);
 
     term.onData(d=>{
-      if (currentLan) invoke("lan_send_input",{peerId:currentLan.peer_id,sessionId:currentLan.id,data:d}).catch(()=>{});
+      if (currentRemote) sendRemoteCommand(currentRemote.device_id, "session/input", {session_id:currentRemote.id,data:d});
+      else if (currentLan) invoke("lan_send_input",{peerId:currentLan.peer_id,sessionId:currentLan.id,data:d}).catch(()=>{});
       else invoke("send_input",{sessionId:currentLocalId,data:d}).catch(()=>{});
     });
     let detachStream: (()=>void)|undefined;
     let unlistenExit: (()=>void)|undefined;
-    if (currentLan) {
+    if (currentRemote) {
+      // Remote controller output arrives through /ws/app binary frames.
+    } else if (currentLan) {
       attachLanTerminalStream(currentLan.peer_id, currentLan.id, term).then(f=>{detachStream=f;}).catch(()=>{});
     } else if (currentLocalId) {
       attachLocalTerminalStream(currentLocalId, term).then(f=>{detachStream=f;}).catch(()=>{});
       listen<number>(`pty:exit:${currentLocalId}`,_=>{ term.writeln("\n\x1b[90m[进程已退出]\x1b[0m"); }).then(f=>{unlistenExit=f;});
     }
     termRef.current = term;
-    if (currentLan) {
+    if (currentRemote) {
+      sendRemoteCommand(currentRemote.device_id, "session/watch", {session_id:currentRemote.id});
+    } else if (currentLan) {
       invoke("lan_watch_session", { peerId: currentLan.peer_id, sessionId: currentLan.id }).catch(()=>{});
       invoke("lan_replay_session_history", { peerId: currentLan.peer_id, sessionId: currentLan.id }).catch(()=>{});
     } else {
@@ -202,10 +348,11 @@ export default function Dashboard() {
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
       detachStream?.();
       unlistenExit?.();
+      if (currentRemote) sendRemoteCommand(currentRemote.device_id, "session/unwatch", {session_id:currentRemote.id});
       if (currentLan) invoke("lan_unwatch_session", { peerId: currentLan.peer_id, sessionId: currentLan.id }).catch(()=>{});
       term.dispose();
     };
-  }, [activeId, activeSession?.cli_type, activeLan]);
+  }, [activeId, activeSession?.cli_type, activeLan, activeRemote, sendRemoteCommand]);
 
   const handlePickDir = async () => { try { const p=await invoke<string|null>("pick_directory"); if(p){ setWorkingDir(p); await invoke("add_dir_history",{dir:p}); setDirHistory(await invoke<string[]>("get_dir_history")); } } catch {} };
   const loadHistoryModalSessions = useCallback(async (dir:string, cliType:string) => {
@@ -305,6 +452,12 @@ export default function Dashboard() {
       if (mode !== "remote_controlled" && remote.status !== "Disconnected") {
         await remote.disconnect();
       }
+      if (mode !== "remote_controller") {
+        remoteControlWsRef.current?.close();
+        setRemoteControlConnected(false);
+        setRemoteSessions([]);
+        setActiveRemote(null);
+      }
     } catch (e) {
       setLanError(String(e));
     } finally {
@@ -321,11 +474,24 @@ export default function Dashboard() {
   };
   const openLanSession = (s:LanSessionInfo) => {
     setActiveId(null);
+    setActiveRemote(null);
     setActiveLan(s);
   };
   const openLocalSession = (sid:string) => {
     setActiveLan(null);
+    setActiveRemote(null);
     setActiveId(sid);
+  };
+  const openRemoteSession = (s:RemoteSessionInfo) => {
+    setActiveId(null);
+    setActiveLan(null);
+    setActiveRemote(s);
+  };
+  const refreshRemoteSessions = () => {
+    if (!selectedRemoteDevice || !remoteControlConnected) return;
+    const requestId = `remote-session-list:${Date.now()}`;
+    remoteSessionListReqRef.current = requestId;
+    sendRemoteCommand(selectedRemoteDevice, "session/list", {}, requestId);
   };
   const handleLogin = async () => {
     setLoginErr("");
@@ -337,13 +503,16 @@ export default function Dashboard() {
       await invoke("save_token",{token:data.token}); await invoke("save_server_url",{url:loginForm.server});
       await invoke("save_username",{username:data.user.username}); setUsername(data.user.username);
       setHasRemote(true); setShowLogin(false);
+      if (clientMode === "remote_controller") refreshRemoteDevices();
     } catch { setLoginErr("无法连接服务器"); }
   };
 
   const handleLogout = async () => {
     try { await invoke("stop_remote_connection"); } catch {}
+    remoteControlWsRef.current?.close();
     await invoke("clear_token");
     setHasRemote(false); setUsername(""); setDeviceName(deviceId.slice(0,8));
+    setRemoteDevices([]); setRemoteSessions([]); setActiveRemote(null); setRemoteControlConnected(false);
   };
 
   const handleDeviceRename = async () => {
@@ -383,17 +552,42 @@ export default function Dashboard() {
           ))}
         </div>
 
-        <div className="lan-list">
-          <div className="sec-title">局域网控制 ({lanSessions.length})</div>
-          {lanSessions.map(s=>(
-            <div key={`${s.peer_id}:${s.id}`} className={`sess-item ${activeLan?.peer_id===s.peer_id&&activeLan?.id===s.id?"active":""}`} onClick={()=>openLanSession(s)}>
-              <div className="sess-body">
-                <span className="sess-name">{s.peer_name} · {s.name||CLI_LABELS[s.cli_type]}</span>
-                <span className="sess-path">{CLI_LABELS[s.cli_type]||s.cli_type} · {s.working_dir.split("\\").pop()} · {statusText(s)}</span>
+        {clientMode==="lan_server" && (
+          <div className="lan-list">
+            <div className="sec-title">局域网控制 ({lanSessions.length})</div>
+            {lanSessions.map(s=>(
+              <div key={`${s.peer_id}:${s.id}`} className={`sess-item ${activeLan?.peer_id===s.peer_id&&activeLan?.id===s.id?"active":""}`} onClick={()=>openLanSession(s)}>
+                <div className="sess-body">
+                  <span className="sess-name">{s.peer_name} · {s.name||CLI_LABELS[s.cli_type]}</span>
+                  <span className="sess-path">{CLI_LABELS[s.cli_type]||s.cli_type} · {s.working_dir.split("\\").pop()} · {statusText(s)}</span>
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
+
+        {clientMode==="remote_controller" && (
+          <div className="lan-list remote-control-list">
+            <div className="sec-title">远程设备 ({remoteDevices.length})</div>
+            {remoteDevices.map(d=>(
+              <div key={d.device_id} className={`sess-item ${selectedRemoteDevice===d.device_id?"active":""}`} onClick={()=>{setSelectedRemoteDevice(d.device_id);setActiveRemote(null);}}>
+                <div className="sess-body">
+                  <span className="sess-name">{d.device_name}</span>
+                  <span className="sess-path">{d.online?"在线":"离线"} · {d.device_id.slice(0,12)}</span>
+                </div>
+              </div>
+            ))}
+            <div className="sec-title">远程会话 ({remoteSessions.length})</div>
+            {remoteSessions.map(s=>(
+              <div key={`${s.device_id}:${s.id}`} className={`sess-item ${activeRemote?.device_id===s.device_id&&activeRemote?.id===s.id?"active":""}`} onClick={()=>openRemoteSession(s)}>
+                <div className="sess-body">
+                  <span className="sess-name">{s.device_name} · {s.name||CLI_LABELS[s.cli_type]}</span>
+                  <span className="sess-path">{CLI_LABELS[s.cli_type]||s.cli_type} · {s.working_dir.split("\\").pop()} · {statusText(s)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* 文件夹/目录 */}
         <div className="dir-list">
@@ -470,10 +664,11 @@ export default function Dashboard() {
               <button className={`mode-tab ${clientMode==="lan_server"?"active":""}`} onClick={()=>switchClientMode("lan_server")}>局域网服务器</button>
               <button className={`mode-tab ${clientMode==="lan_controlled"?"active":""}`} onClick={()=>switchClientMode("lan_controlled")}>局域网被控终端</button>
               <button className={`mode-tab ${clientMode==="remote_controlled"?"active":""}`} onClick={()=>switchClientMode("remote_controlled")}>联网被控终端</button>
+              <button className={`mode-tab ${clientMode==="remote_controller"?"active":""}`} onClick={()=>switchClientMode("remote_controller")}>远程控制端</button>
             </div>
           </div>
           <div className="nav-right">
-            {clientMode==="remote_controlled" && (
+            {(clientMode==="remote_controlled" || clientMode==="remote_controller") && (
               <>
                 {!hasRemote ? (
                   <button onClick={()=>setShowLogin(true)} className="nav-login">远程登录</button>
@@ -483,16 +678,21 @@ export default function Dashboard() {
                     <button onClick={handleLogout} className="nav-logout">退出登录</button>
                   </div>
                 )}
-                <label className={`control-switch ${remote.status === "Connected" ? "on" : remote.status === "Connecting" || remote.status === "Reconnecting" ? "pending" : ""}`}>
-                  <input
-                    type="checkbox"
-                    checked={remote.status === "Connected"}
-                    disabled={!hasRemote || remote.loading || remote.status === "Connecting" || remote.status === "Reconnecting"}
-                    onChange={e=>{ toggleRemoteControlled(e.target.checked); }}
-                  />
-                  <span className="switch-track"><span className="switch-thumb" /></span>
-                  <span className="switch-label">{remote.status === "Connected" ? "关闭被控" : "开启被控"}</span>
-                </label>
+                {clientMode==="remote_controlled" && (
+                  <label className={`control-switch ${remote.status === "Connected" ? "on" : remote.status === "Connecting" || remote.status === "Reconnecting" ? "pending" : ""}`}>
+                    <input
+                      type="checkbox"
+                      checked={remote.status === "Connected"}
+                      disabled={!hasRemote || remote.loading || remote.status === "Connecting" || remote.status === "Reconnecting"}
+                      onChange={e=>{ toggleRemoteControlled(e.target.checked); }}
+                    />
+                    <span className="switch-track"><span className="switch-thumb" /></span>
+                    <span className="switch-label">{remote.status === "Connected" ? "关闭被控" : "开启被控"}</span>
+                  </label>
+                )}
+                {clientMode==="remote_controller" && (
+                  <button className="nav-tab" onClick={()=>{refreshRemoteDevices();refreshRemoteSessions();}} disabled={!hasRemote}>刷新远程</button>
+                )}
               </>
             )}
             {clientMode==="lan_server" && (
@@ -500,7 +700,7 @@ export default function Dashboard() {
             )}
           </div>
         </nav>
-        {clientMode!=="remote_controlled" && (
+        {clientMode!=="remote_controlled" && clientMode!=="remote_controller" && (
           <div className={`lan-panel ${clientMode==="lan_controlled"?"client-only":"server-only"}`}>
             {clientMode==="lan_server" && (
               <>
@@ -525,11 +725,36 @@ export default function Dashboard() {
             {lanError && <div className="lan-error">{lanError}</div>}
           </div>
         )}
+        {clientMode==="remote_controller" && (
+          <div className="lan-panel remote-controller-panel">
+            <div className="lan-card">
+              <span>控制端连接</span>
+              <b>{remoteControlConnected ? "已连接" : "未连接"}</b>
+            </div>
+            <div className="lan-card lan-connect">
+              <span>目标设备</span>
+              <select value={selectedRemoteDevice} onChange={e=>{setSelectedRemoteDevice(e.target.value);setActiveRemote(null);}}>
+                <option value="">选择设备</option>
+                {remoteDevices.map(d=><option key={d.device_id} value={d.device_id}>{d.device_name} · {d.online?"在线":"离线"}</option>)}
+              </select>
+              <button onClick={refreshRemoteSessions} disabled={!remoteControlConnected || !selectedRemoteDevice}>刷新会话</button>
+            </div>
+            {remoteControlError && <div className="lan-error">{remoteControlError}</div>}
+          </div>
+        )}
         {activeLan ? (
           <div className="term-panel">
             <div className="term-topbar">
               <span className="term-title">{activeLan.peer_name} — {activeLan.name||CLI_LABELS[activeLan.cli_type]} — {activeLan.working_dir.split("\\").pop()}</span>
               <span className="term-remote">LAN</span>
+            </div>
+            <div className="term-wrap" ref={termContainerRef} />
+          </div>
+        ) : activeRemote ? (
+          <div className="term-panel">
+            <div className="term-topbar">
+              <span className="term-title">{activeRemote.device_name} — {activeRemote.name||CLI_LABELS[activeRemote.cli_type]} — {activeRemote.working_dir.split("\\").pop()}</span>
+              <span className="term-remote">REMOTE</span>
             </div>
             <div className="term-wrap" ref={termContainerRef} />
           </div>
@@ -597,7 +822,7 @@ export default function Dashboard() {
         </div>
       )}
 
-      {showLogin && clientMode==="remote_controlled" && (
+      {showLogin && (clientMode==="remote_controlled" || clientMode==="remote_controller") && (
         <div className="md-overlay" onClick={()=>setShowLogin(false)}>
           <div className="md md-sm" onClick={e=>e.stopPropagation()}>
             <div className="md-head"><h3>{isRegister?"注册":"登录"}</h3><button className="md-close" onClick={()=>setShowLogin(false)}>✕</button></div>
