@@ -6,7 +6,6 @@ use axum::extract::{Query, State, WebSocketUpgrade};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::Router;
-use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -15,6 +14,7 @@ use shared::rpc::{JsonRpcRequest, JsonRpcResponse};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 use tokio_tungstenite::connect_async;
@@ -108,6 +108,7 @@ struct LanServerAppState {
     access_code: String,
     peers: Arc<RwLock<HashMap<String, LanPeer>>>,
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<JsonRpcResponse>>>>,
+    streams: Arc<RwLock<HashMap<String, Vec<Channel<Vec<u8>>>>>>,
     app: AppHandle,
 }
 
@@ -126,6 +127,7 @@ pub struct LanState {
     host: Arc<RwLock<LanHostRuntime>>,
     client: Arc<RwLock<LanClientRuntime>>,
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<JsonRpcResponse>>>>,
+    streams: Arc<RwLock<HashMap<String, Vec<Channel<Vec<u8>>>>>>,
 }
 
 struct LanHostRuntime {
@@ -146,6 +148,7 @@ struct LanClientRuntime {
 
 impl LanState {
     pub fn new() -> Self {
+        let streams = Arc::new(RwLock::new(HashMap::new()));
         LanState {
             host: Arc::new(RwLock::new(LanHostRuntime {
                 status: LanHostStatus::Stopped,
@@ -164,6 +167,7 @@ impl LanState {
                 cancel_tx: None,
             })),
             pending: Arc::new(Mutex::new(HashMap::new())),
+            streams,
         }
     }
 }
@@ -198,6 +202,7 @@ pub async fn start_lan_host(
         access_code: access_code.clone(),
         peers: peers.clone(),
         pending: lan_state.pending.clone(),
+        streams: lan_state.streams.clone(),
         app: app.clone(),
     };
 
@@ -413,6 +418,37 @@ pub async fn lan_replay_session_history(
     Ok(())
 }
 
+#[tauri::command]
+pub async fn stream_lan_session_output(
+    lan_state: tauri::State<'_, LanState>,
+    peer_id: String,
+    session_id: String,
+    on_data: Channel<Vec<u8>>,
+) -> Result<String, String> {
+    let stream_id = uuid::Uuid::new_v4().to_string();
+    let key = lan_stream_key(&peer_id, &session_id, &stream_id);
+    lan_state
+        .streams
+        .write()
+        .await
+        .entry(key)
+        .or_default()
+        .push(on_data);
+    Ok(stream_id)
+}
+
+#[tauri::command]
+pub async fn stop_lan_session_output_stream(
+    lan_state: tauri::State<'_, LanState>,
+    peer_id: String,
+    session_id: String,
+    stream_id: String,
+) -> Result<(), String> {
+    let key = lan_stream_key(&peer_id, &session_id, &stream_id);
+    lan_state.streams.write().await.remove(&key);
+    Ok(())
+}
+
 async fn lan_ws_handler(
     ws: WebSocketUpgrade,
     Query(params): Query<LanConnectParams>,
@@ -466,6 +502,7 @@ async fn handle_lan_peer(socket: WebSocket, params: LanConnectParams, state: Lan
 
     let pending_peers = state.peers.clone();
     let pending_responses = state.pending.clone();
+    let stream_channels = state.streams.clone();
     let app = state.app.clone();
     let peer_for_recv = peer_id.clone();
     let mut recv_task = tokio::spawn(async move {
@@ -489,9 +526,13 @@ async fn handle_lan_peer(socket: WebSocket, params: LanConnectParams, state: Lan
                         decode_lan_binary_frame(&data)
                     {
                         if matches!(frame_type, LAN_FRAME_OUTPUT | LAN_FRAME_HISTORY_CHUNK) {
-                            let event = format!("lan:pty:data:{}:{}", peer_for_recv, session_id);
-                            let b64 = base64::engine::general_purpose::STANDARD.encode(payload);
-                            let _ = app.emit(&event, b64);
+                            send_lan_stream_frame(
+                                &stream_channels,
+                                &peer_for_recv,
+                                &session_id,
+                                &payload,
+                            )
+                            .await;
                         }
                     }
                 }
@@ -501,6 +542,7 @@ async fn handle_lan_peer(socket: WebSocket, params: LanConnectParams, state: Lan
             }
         }
         pending_peers.write().await.remove(&peer_for_recv);
+        remove_lan_peer_streams(&stream_channels, &peer_for_recv).await;
         let _ = app.emit("lan-peers-changed", ());
     });
 
@@ -684,6 +726,50 @@ async fn send_peer_request(
 
 fn pending_key(peer_id: &str, request_id: &str) -> String {
     format!("{}:{}", peer_id, request_id)
+}
+
+fn lan_stream_key(peer_id: &str, session_id: &str, stream_id: &str) -> String {
+    format!("{}:{}:{}", peer_id, session_id, stream_id)
+}
+
+fn lan_stream_prefix(peer_id: &str, session_id: &str) -> String {
+    format!("{}:{}:", peer_id, session_id)
+}
+
+async fn send_lan_stream_frame(
+    streams: &Arc<RwLock<HashMap<String, Vec<Channel<Vec<u8>>>>>>,
+    peer_id: &str,
+    session_id: &str,
+    payload: &[u8],
+) {
+    let prefix = lan_stream_prefix(peer_id, session_id);
+    let channels = {
+        let streams = streams.read().await;
+        streams
+            .iter()
+            .filter(|(key, _)| key.starts_with(&prefix))
+            .flat_map(|(_, channels)| channels.iter().cloned())
+            .collect::<Vec<_>>()
+    };
+    if channels.is_empty() {
+        return;
+    }
+
+    let frame = encode_lan_binary_frame(LAN_FRAME_OUTPUT, "", session_id, payload);
+    for channel in channels {
+        let _ = channel.send(frame.clone());
+    }
+}
+
+async fn remove_lan_peer_streams(
+    streams: &Arc<RwLock<HashMap<String, Vec<Channel<Vec<u8>>>>>>,
+    peer_id: &str,
+) {
+    let prefix = format!("{}:", peer_id);
+    streams
+        .write()
+        .await
+        .retain(|key, _| !key.starts_with(&prefix));
 }
 
 fn encode_lan_binary_frame(

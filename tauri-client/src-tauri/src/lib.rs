@@ -81,6 +81,8 @@ pub fn run() {
             commands::lan::lan_watch_session,
             commands::lan::lan_unwatch_session,
             commands::lan::lan_replay_session_history,
+            commands::lan::stream_lan_session_output,
+            commands::lan::stop_lan_session_output_stream,
             commands::resources::get_resource_stats,
             commands::ui::pick_directory,
             commands::ui::add_dir_history,

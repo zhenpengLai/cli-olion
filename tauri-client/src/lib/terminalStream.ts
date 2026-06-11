@@ -41,3 +41,50 @@ export async function attachLocalTerminalStream(sessionId: string, term: Termina
     }
   };
 }
+
+export async function attachLanTerminalStream(peerId: string, sessionId: string, term: Terminal): Promise<() => void> {
+  let streamId = "";
+  let closed = false;
+  const channel = new Channel<ArrayBuffer>((payload) => {
+    if (closed) return;
+    const frame = payload instanceof ArrayBuffer ? new Uint8Array(payload) : new Uint8Array(payload as ArrayBuffer);
+    const data = decodeLanFrame(frame);
+    if (data) term.write(data);
+  });
+
+  streamId = await invoke<string>("stream_lan_session_output", { peerId, sessionId, onData: channel });
+  if (closed) {
+    invoke("stop_lan_session_output_stream", { peerId, sessionId, streamId }).catch(() => {});
+  }
+
+  return () => {
+    closed = true;
+    if (streamId) {
+      invoke("stop_lan_session_output_stream", { peerId, sessionId, streamId }).catch(() => {});
+    }
+  };
+}
+
+function decodeLanFrame(frame: Uint8Array): Uint8Array | null {
+  if (frame.length < 13 || frame[0] !== FRAME_OUTPUT) return null;
+  let offset = 1;
+  const requestLength = readU32(frame, offset);
+  offset += 4 + requestLength;
+  if (offset + 4 > frame.length) return null;
+  const sessionLength = readU32(frame, offset);
+  offset += 4 + sessionLength;
+  if (offset + 4 > frame.length) return null;
+  const dataLength = readU32(frame, offset);
+  offset += 4;
+  if (offset + dataLength > frame.length) return null;
+  return frame.subarray(offset, offset + dataLength);
+}
+
+function readU32(frame: Uint8Array, offset: number): number {
+  return (
+    ((frame[offset] << 24) >>> 0) |
+    (frame[offset + 1] << 16) |
+    (frame[offset + 2] << 8) |
+    frame[offset + 3]
+  );
+}

@@ -5,7 +5,7 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { useRemoteControl } from "../hooks/useRemoteControl";
-import { attachLocalTerminalStream } from "../lib/terminalStream";
+import { attachLanTerminalStream, attachLocalTerminalStream } from "../lib/terminalStream";
 import "@xterm/xterm/css/xterm.css";
 import "./Dashboard.css";
 
@@ -181,11 +181,9 @@ export default function Dashboard() {
       else invoke("send_input",{sessionId:currentLocalId,data:d}).catch(()=>{});
     });
     let detachStream: (()=>void)|undefined;
-    let unlistenLan: (()=>void)|undefined;
     let unlistenExit: (()=>void)|undefined;
     if (currentLan) {
-      const eventName = `lan:pty:data:${currentLan.peer_id}:${currentLan.id}`;
-      listen<string>(eventName,e=>{ try{const bin=atob(e.payload);const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);term.write(bytes);}catch{} }).then(f=>{unlistenLan=f;});
+      attachLanTerminalStream(currentLan.peer_id, currentLan.id, term).then(f=>{detachStream=f;}).catch(()=>{});
     } else if (currentLocalId) {
       attachLocalTerminalStream(currentLocalId, term).then(f=>{detachStream=f;}).catch(()=>{});
       listen<number>(`pty:exit:${currentLocalId}`,_=>{ term.writeln("\n\x1b[90m[进程已退出]\x1b[0m"); }).then(f=>{unlistenExit=f;});
@@ -201,7 +199,6 @@ export default function Dashboard() {
       resizeObserver.disconnect();
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
       detachStream?.();
-      unlistenLan?.();
       unlistenExit?.();
       if (currentLan) invoke("lan_unwatch_session", { peerId: currentLan.peer_id, sessionId: currentLan.id }).catch(()=>{});
       term.dispose();
