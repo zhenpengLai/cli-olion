@@ -40,6 +40,7 @@ pub fn run() {
             // 初始化 RemoteState
             let remote_state = commands::remote::RemoteState::new();
             app.manage(remote_state);
+            app.manage(commands::lan::LanState::new());
 
             Ok(())
         })
@@ -65,6 +66,18 @@ pub fn run() {
             commands::remote::start_remote_connection,
             commands::remote::stop_remote_connection,
             commands::remote::get_connection_status,
+            commands::lan::start_lan_host,
+            commands::lan::stop_lan_host,
+            commands::lan::get_lan_host_info,
+            commands::lan::connect_lan_client,
+            commands::lan::disconnect_lan_client,
+            commands::lan::get_lan_client_info,
+            commands::lan::list_lan_sessions,
+            commands::lan::lan_send_input,
+            commands::lan::lan_resize_session,
+            commands::lan::lan_watch_session,
+            commands::lan::lan_unwatch_session,
+            commands::lan::lan_replay_session_history,
             commands::resources::get_resource_stats,
             commands::ui::pick_directory,
             commands::ui::add_dir_history,

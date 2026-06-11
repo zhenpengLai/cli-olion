@@ -12,6 +12,10 @@ interface CliConfig { name: string; executable: string; args: string[]; }
 interface SessionInfo { id: string; name: string; cli_type: string; status: string; working_dir: string; created_at: string; exit_code: number | null; }
 interface SessionResourceStat { id:string; name:string; cli_type:string; pid:number; memory_bytes:number; output_buffer_bytes:number; }
 interface ResourceStats { app_pid:number; app_memory_bytes:number; webview_memory_bytes:number; process_memory_bytes:number; sessions_memory_bytes:number; sessions:SessionResourceStat[]; }
+interface LanPeer { id:string; name:string; addr:string; connected_at:string; }
+interface LanHostInfo { status:"stopped"|"running"; bind_addr?:string|null; access_code?:string|null; peers:LanPeer[]; }
+interface LanClientInfo { status:"disconnected"|"connecting"|"connected"; server_url?:string|null; client_name:string; }
+interface LanSessionInfo { peer_id:string; peer_name:string; id:string; name:string; cli_type:string; status:string; working_dir:string; created_at:string; exit_code:number|null; }
 function runtime(s: SessionInfo): string {
   try { const start = new Date(s.created_at).getTime();
     const end = (s.status==="exited"||s.status==="killed") ? Date.now() : Date.now();
@@ -61,6 +65,14 @@ export default function Dashboard() {
   const [renameName, setRenameName] = useState("");
   const [resources, setResources] = useState<ResourceStats | null>(null);
   const [resourceExpanded, setResourceExpanded] = useState(false);
+  const [lanHost, setLanHost] = useState<LanHostInfo>({status:"stopped",peers:[]});
+  const [lanClient, setLanClient] = useState<LanClientInfo>({status:"disconnected",client_name:"Desktop"});
+  const [lanSessions, setLanSessions] = useState<LanSessionInfo[]>([]);
+  const [lanServerUrl, setLanServerUrl] = useState("127.0.0.1:4317");
+  const [lanAccessCode, setLanAccessCode] = useState("");
+  const [lanClientName, setLanClientName] = useState("");
+  const [lanError, setLanError] = useState("");
+  const [activeLan, setActiveLan] = useState<LanSessionInfo | null>(null);
 
   const [hasRemote, setHasRemote] = useState(false);
   const [loginForm, setLoginForm] = useState({ server: "https://localhost:3000", user: "", pass: "" });
@@ -85,9 +97,32 @@ export default function Dashboard() {
   const loadPerms = useCallback(async (t:string) => { try { setPermModes(await invoke<PermMode[]>("get_permission_modes",{cliType:t})); setSelectedPerm("default"); } catch {} }, []);
   const refresh = useCallback(async () => { try { setSessions(await invoke<SessionInfo[]>("list_sessions")); } catch {} }, []);
   const refreshResources = useCallback(async () => { try { setResources(await invoke<ResourceStats>("get_resource_stats")); } catch {} }, []);
+  const refreshLan = useCallback(async () => {
+    try {
+      const [host, client] = await Promise.all([
+        invoke<LanHostInfo>("get_lan_host_info"),
+        invoke<LanClientInfo>("get_lan_client_info"),
+      ]);
+      setLanHost(host);
+      setLanClient(client);
+      if (host.status === "running") {
+        setLanSessions(await invoke<LanSessionInfo[]>("list_lan_sessions"));
+      } else {
+        setLanSessions([]);
+      }
+    } catch {}
+  }, []);
 
   useEffect(() => { loadConfigs(); loadHistory(); refresh(); const i=setInterval(refresh,3000); return ()=>clearInterval(i); }, [loadConfigs,loadHistory,refresh]);
   useEffect(() => { refreshResources(); const i=setInterval(refreshResources,5000); return ()=>clearInterval(i); }, [refreshResources]);
+  useEffect(() => { refreshLan(); const i=setInterval(refreshLan,3000); return ()=>clearInterval(i); }, [refreshLan]);
+  useEffect(() => {
+    let unlistenPeers: (()=>void)|undefined;
+    let unlistenClient: (()=>void)|undefined;
+    listen("lan-peers-changed", refreshLan).then(f=>{unlistenPeers=f;});
+    listen("lan-client-status-changed", refreshLan).then(f=>{unlistenClient=f;});
+    return () => { unlistenPeers?.(); unlistenClient?.(); };
+  }, [refreshLan]);
   useEffect(() => { loadPerms(selectedCli); }, [selectedCli,loadPerms]);
   // 依据历史数据新建: 打开弹窗时预填工作目录和 CLI 类型
   useEffect(() => {
@@ -103,8 +138,10 @@ export default function Dashboard() {
 
   // Terminal lifecycle: let xterm fill the available panel and keep PTY in sync.
   useEffect(() => {
-    if (!activeId || !termContainerRef.current) return;
-    const activeCliType = activeSession?.cli_type;
+    const currentLan = activeLan;
+    const currentLocalId = activeId;
+    if ((!currentLocalId && !currentLan) || !termContainerRef.current) return;
+    const activeCliType = currentLan?.cli_type || activeSession?.cli_type;
     if (!activeCliType) return; // 等待 session 列表加载完毕(cli_type 已知)
     const isFullTerminal = FULL_TERMINAL_CLIS.has(activeCliType);
     const container = termContainerRef.current;
@@ -125,7 +162,11 @@ export default function Dashboard() {
           const next = { cols: term.cols, rows: term.rows };
           if (next.cols > 0 && next.rows > 0 && (next.cols !== lastSize.cols || next.rows !== lastSize.rows)) {
             lastSize = next;
-            invoke("resize_session", { sessionId: activeId, cols: next.cols, rows: next.rows }).catch(()=>{});
+            if (currentLan) {
+              invoke("lan_resize_session", { peerId: currentLan.peer_id, sessionId: currentLan.id, cols: next.cols, rows: next.rows }).catch(()=>{});
+            } else {
+              invoke("resize_session", { sessionId: currentLocalId, cols: next.cols, rows: next.rows }).catch(()=>{});
+            }
           }
         } catch {}
       });
@@ -134,20 +175,29 @@ export default function Dashboard() {
     const resizeObserver = new ResizeObserver(fitAndResize);
     resizeObserver.observe(container);
 
-    term.onData(d=>{ invoke("send_input",{sessionId:activeId,data:d}).catch(()=>{}); });
+    term.onData(d=>{
+      if (currentLan) invoke("lan_send_input",{peerId:currentLan.peer_id,sessionId:currentLan.id,data:d}).catch(()=>{});
+      else invoke("send_input",{sessionId:currentLocalId,data:d}).catch(()=>{});
+    });
     let unlisten: (()=>void)|undefined;
-    listen<string>(`pty:data:${activeId}`,e=>{ try{const bin=atob(e.payload);const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);term.write(bytes);}catch{} }).then(f=>{unlisten=f;});
-    listen<number>(`pty:exit:${activeId}`,_=>{ term.writeln("\n\x1b[90m[进程已退出]\x1b[0m"); });
+    const eventName = currentLan ? `lan:pty:data:${currentLan.peer_id}:${currentLan.id}` : `pty:data:${currentLocalId}`;
+    listen<string>(eventName,e=>{ try{const bin=atob(e.payload);const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);term.write(bytes);}catch{} }).then(f=>{unlisten=f;});
+    if (!currentLan) listen<number>(`pty:exit:${currentLocalId}`,_=>{ term.writeln("\n\x1b[90m[进程已退出]\x1b[0m"); });
     termRef.current = term;
-    // 回放历史: output_buffer 分片 → pty:data 事件流 (与实时输出走同一通道)
-    invoke("replay_session_history", { sessionId: activeId }).catch(()=>{});
+    if (currentLan) {
+      invoke("lan_watch_session", { peerId: currentLan.peer_id, sessionId: currentLan.id }).catch(()=>{});
+      invoke("lan_replay_session_history", { peerId: currentLan.peer_id, sessionId: currentLan.id }).catch(()=>{});
+    } else {
+      invoke("replay_session_history", { sessionId: currentLocalId }).catch(()=>{});
+    }
     return () => {
       resizeObserver.disconnect();
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
       unlisten?.();
+      if (currentLan) invoke("lan_unwatch_session", { peerId: currentLan.peer_id, sessionId: currentLan.id }).catch(()=>{});
       term.dispose();
     };
-  }, [activeId, activeSession?.cli_type]);
+  }, [activeId, activeSession?.cli_type, activeLan]);
 
   const handlePickDir = async () => { try { const p=await invoke<string|null>("pick_directory"); if(p){ setWorkingDir(p); await invoke("add_dir_history",{dir:p}); setDirHistory(await invoke<string[]>("get_dir_history")); } } catch {} };
   const loadHistoryModalSessions = useCallback(async (dir:string, cliType:string) => {
@@ -207,6 +257,34 @@ export default function Dashboard() {
 
   const handleKill = async (sid:string) => { await invoke("kill_session",{sessionId:sid}); await refresh(); if(activeId===sid) setActiveId(null); };
   const handleRename = async (sid:string) => { await invoke("rename_session",{sessionId:sid,newName:renameName}); setRenameId(null); await refresh(); };
+  const startLanHost = async () => {
+    setLanError("");
+    try {
+      const info = await invoke<LanHostInfo>("start_lan_host", { bindAddr:"0.0.0.0:4317", accessCode:lanAccessCode||null });
+      setLanHost(info);
+      if (info.access_code) setLanAccessCode(info.access_code);
+    } catch(e) { setLanError(String(e)); }
+  };
+  const stopLanHost = async () => {
+    setLanError("");
+    try { setLanHost(await invoke<LanHostInfo>("stop_lan_host")); setLanSessions([]); setActiveLan(null); } catch(e) { setLanError(String(e)); }
+  };
+  const connectLanClient = async () => {
+    setLanError("");
+    try { setLanClient(await invoke<LanClientInfo>("connect_lan_client",{serverUrl:lanServerUrl,accessCode:lanAccessCode,clientName:lanClientName||null})); } catch(e) { setLanError(String(e)); }
+  };
+  const disconnectLanClient = async () => {
+    setLanError("");
+    try { setLanClient(await invoke<LanClientInfo>("disconnect_lan_client")); } catch(e) { setLanError(String(e)); }
+  };
+  const openLanSession = (s:LanSessionInfo) => {
+    setActiveId(null);
+    setActiveLan(s);
+  };
+  const openLocalSession = (sid:string) => {
+    setActiveLan(null);
+    setActiveId(sid);
+  };
   const handleLogin = async () => {
     setLoginErr("");
     try {
@@ -250,7 +328,7 @@ export default function Dashboard() {
         <div className="sess-list">
           <div className="sec-title">活跃会话 ({sessions.length})</div>
           {sessions.map(s=>(
-            <div key={s.id} className={`sess-item ${s.id===activeId?"active":""}`} onClick={()=>setActiveId(s.id)}>
+            <div key={s.id} className={`sess-item ${s.id===activeId&&!activeLan?"active":""}`} onClick={()=>openLocalSession(s.id)}>
               <div className="sess-body">
                 {renameId===s.id ? (
                   <input className="rename-inp" value={renameName} onChange={e=>setRenameName(e.target.value)} onBlur={()=>handleRename(s.id)} onKeyDown={e=>{if(e.key==="Enter") handleRename(s.id);}} onClick={e=>e.stopPropagation()} autoFocus />
@@ -261,6 +339,18 @@ export default function Dashboard() {
               </div>
               <button className="sess-clone" onClick={e=>{e.stopPropagation();setShowCreate({cliType:s.cli_type,workingDir:s.working_dir});}} title="基于此新建">+</button>
               <button className="sess-kill" onClick={e=>{e.stopPropagation();handleKill(s.id);}}>⏻</button>
+            </div>
+          ))}
+        </div>
+
+        <div className="lan-list">
+          <div className="sec-title">局域网控制 ({lanSessions.length})</div>
+          {lanSessions.map(s=>(
+            <div key={`${s.peer_id}:${s.id}`} className={`sess-item ${activeLan?.peer_id===s.peer_id&&activeLan?.id===s.id?"active":""}`} onClick={()=>openLanSession(s)}>
+              <div className="sess-body">
+                <span className="sess-name">{s.peer_name} · {s.name||CLI_LABELS[s.cli_type]}</span>
+                <span className="sess-path">{CLI_LABELS[s.cli_type]||s.cli_type} · {s.working_dir.split("\\").pop()} · {statusText(s)}</span>
+              </div>
             </div>
           ))}
         </div>
@@ -356,9 +446,34 @@ export default function Dashboard() {
               <span className="switch-track"><span className="switch-thumb" /></span>
               <span className="switch-label">{remote.status === "Connected" ? "关闭被控" : "开启被控"}</span>
             </label>
+            <button className={`nav-tab ${lanHost.status==="running"?"active":""}`} onClick={lanHost.status==="running"?stopLanHost:startLanHost}>{lanHost.status==="running"?"关闭LAN主控":"开启LAN主控"}</button>
           </div>
         </nav>
-        {activeSession ? (
+        <div className="lan-panel">
+          <div className="lan-card">
+            <span>主控服务</span>
+            <b>{lanHost.status==="running" ? (lanHost.bind_addr||"运行中") : "未开启"}</b>
+            {lanHost.access_code && <code>{lanHost.access_code}</code>}
+          </div>
+          <div className="lan-card lan-connect">
+            <span>连接主控</span>
+            <input value={lanServerUrl} onChange={e=>setLanServerUrl(e.target.value)} placeholder="主控IP:4317" />
+            <input value={lanAccessCode} onChange={e=>setLanAccessCode(e.target.value)} placeholder="访问码" />
+            <input value={lanClientName} onChange={e=>setLanClientName(e.target.value)} placeholder="本机名称" />
+            <button onClick={lanClient.status==="connected"?disconnectLanClient:connectLanClient}>{lanClient.status==="connected"?"断开":"连接"}</button>
+          </div>
+          <div className="lan-card"><span>已连接客户端</span><b>{lanHost.peers.length}</b><small>{lanClient.status==="connected"?"已接入其他主控":"未接入主控"}</small></div>
+          {lanError && <div className="lan-error">{lanError}</div>}
+        </div>
+        {activeLan ? (
+          <div className="term-panel">
+            <div className="term-topbar">
+              <span className="term-title">{activeLan.peer_name} — {activeLan.name||CLI_LABELS[activeLan.cli_type]} — {activeLan.working_dir.split("\\").pop()}</span>
+              <span className="term-remote">LAN</span>
+            </div>
+            <div className="term-wrap" ref={termContainerRef} />
+          </div>
+        ) : activeSession ? (
           <div className="term-panel">
             <div className="term-topbar">
               <span className="term-title">{activeSession.name||CLI_LABELS[activeSession.cli_type]} — {activeSession.working_dir.split("\\").pop()}</span>

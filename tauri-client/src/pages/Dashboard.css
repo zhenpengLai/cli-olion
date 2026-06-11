@@ -162,6 +162,7 @@
 
 /* Directory panel */
 .dir-list { flex:1 1 0; min-height:0; overflow-y:auto; border-top:1px solid rgba(255,255,255,.05); padding:8px 0; }
+.lan-list { flex:0 0 auto; max-height:24%; min-height:0; overflow-y:auto; border-top:1px solid rgba(255,255,255,.05); padding:8px 0; }
 .sec-title { padding:8px 16px 4px; font-size:11px; color:var(--text-secondary); text-transform:uppercase; letter-spacing:1px; }
 .dir-item { display:flex; align-items:center; gap:4px; padding:6px 12px; cursor:pointer; }
 .dir-item:hover { background:rgba(255,255,255,.04); }
@@ -195,6 +196,15 @@
 .dev-name-ok,.dev-name-cancel { padding:2px 8px; border:none; border-radius:4px; font-size:12px; cursor:pointer; }
 .dev-name-ok { background:var(--accent); color:#000; }
 .dev-name-cancel { background:rgba(255,255,255,.1); color:var(--text-secondary); }
+.lan-panel { flex-shrink:0; display:grid; grid-template-columns:minmax(180px, 1fr) minmax(420px, 2fr) minmax(160px, .8fr); gap:8px; padding:8px 12px; background:var(--bg-primary); border-bottom:1px solid var(--border); }
+.lan-card { min-width:0; min-height:36px; display:flex; align-items:center; gap:8px; padding:7px 10px; background:rgba(255,255,255,.035); border:1px solid rgba(255,255,255,.07); border-radius:8px; color:var(--text-secondary); font-size:12px; }
+.lan-card b { color:var(--accent); font-family:monospace; font-size:12px; white-space:nowrap; }
+.lan-card code { padding:2px 6px; border-radius:4px; background:rgba(0,212,170,.1); color:var(--accent); font-family:monospace; font-size:12px; }
+.lan-card small { margin-left:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.lan-connect input { min-width:0; height:26px; padding:0 8px; background:var(--bg-secondary); border:1px solid var(--border); border-radius:6px; color:var(--text-primary); font-size:12px; }
+.lan-connect button { height:26px; padding:0 10px; border:1px solid var(--accent); border-radius:6px; background:transparent; color:var(--accent); cursor:pointer; font-size:12px; white-space:nowrap; }
+.lan-error { display:flex; align-items:center; padding:7px 10px; border:1px solid var(--danger); border-radius:8px; color:var(--danger); font-size:12px; background:rgba(255,71,87,.08); }
+.term-remote { padding:3px 8px; border-radius:999px; border:1px solid var(--accent); color:var(--accent); font-size:11px; }
 
 @media (max-width: 1120px) {
   .dash { grid-template-columns: 220px minmax(0, 1fr); }
@@ -202,4 +212,5 @@
   .side-top { padding-left:14px; padding-right:14px; }
   .sess-item { padding-left:12px; padding-right:10px; }
   .sess-clone { display:none; }
+  .lan-panel { grid-template-columns:1fr; }
 }

@@ -12,7 +12,7 @@ use anyhow::{Context, Result};
 use base64::Engine;
 use chrono::Utc;
 use portable_pty::PtySize;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
@@ -385,7 +385,7 @@ pub struct CliConfig {
 }
 
 /// 会话状态
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SessionStatus {
     Starting,
