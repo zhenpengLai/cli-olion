@@ -5,12 +5,18 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{mpsc, RwLock};
 
 /// 每个 WebSocket 连接允许排队的待发送消息数。
 ///
 /// 终端输出可能非常密集，使用有界队列避免慢客户端导致服务器内存无限增长。
 pub const WS_CHANNEL_CAPACITY: usize = 1024;
+
+/// 单点发送最多等待的时间。
+///
+/// 设备或 App 长时间不消费消息时，不能让命令转发链路一直挂起。
+const WS_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// WebSocket 消息 — 控制消息走 Text，数据流走 Binary
 #[derive(Debug, Clone)]
@@ -96,9 +102,10 @@ impl ConnectionManager {
     pub async fn subscribe_device(&self, app_conn_id: &str, device_id: &str) {
         tracing::info!("App {} subscribed to device {}", app_conn_id, device_id);
         let mut subs = self.device_subscribers.write().await;
-        subs.entry(device_id.to_string())
-            .or_default()
-            .push(app_conn_id.to_string());
+        let list = subs.entry(device_id.to_string()).or_default();
+        if !list.iter().any(|id| id == app_conn_id) {
+            list.push(app_conn_id.to_string());
+        }
     }
 
     /// App 取消订阅某个设备
@@ -122,9 +129,9 @@ impl ConnectionManager {
                 .cloned()
                 .ok_or(SendError::DeviceNotFound)?
         };
-        sender
-            .send(msg)
+        tokio::time::timeout(WS_SEND_TIMEOUT, sender.send(msg))
             .await
+            .map_err(|_| SendError::ChannelFull)?
             .map_err(|_| SendError::ChannelClosed)?;
         Ok(())
     }
@@ -147,9 +154,9 @@ impl ConnectionManager {
                 .cloned()
                 .ok_or(SendError::AppNotFound)?
         };
-        sender
-            .send(msg)
+        tokio::time::timeout(WS_SEND_TIMEOUT, sender.send(msg))
             .await
+            .map_err(|_| SendError::ChannelFull)?
             .map_err(|_| SendError::ChannelClosed)?;
         Ok(())
     }
@@ -236,6 +243,8 @@ pub enum SendError {
     AppNotFound,
     /// 通道已关闭（接收端断开）
     ChannelClosed,
+    /// 通道已满且目标端长期没有消费
+    ChannelFull,
 }
 
 impl std::fmt::Display for SendError {
@@ -244,6 +253,7 @@ impl std::fmt::Display for SendError {
             SendError::DeviceNotFound => write!(f, "Device not found"),
             SendError::AppNotFound => write!(f, "App not found"),
             SendError::ChannelClosed => write!(f, "Channel closed"),
+            SendError::ChannelFull => write!(f, "Channel full"),
         }
     }
 }
@@ -306,6 +316,19 @@ mod tests {
             WsMessage::Text(t) => assert!(t.contains("hello")),
             _ => panic!("Expected Text message"),
         }
+    }
+
+    #[tokio::test]
+    async fn test_duplicate_subscribe_is_idempotent() {
+        let hub = ConnectionManager::new();
+
+        let (app_tx, _app_rx) = mpsc::channel::<WsMessage>(WS_CHANNEL_CAPACITY);
+        hub.register_app("app-1".into(), app_tx).await;
+
+        hub.subscribe_device("app-1", "dev-1").await;
+        hub.subscribe_device("app-1", "dev-1").await;
+
+        assert_eq!(hub.subscriber_count("dev-1").await, 1);
     }
 
     #[tokio::test]
