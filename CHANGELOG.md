@@ -32,3 +32,5 @@ a release.
 
 - Fixed tauri-client terminal stream cleanup paths to avoid stale local or LAN
   stream subscriptions after rapid session switches or LAN peer disconnects.
+- Fixed tauri-client Windows debug PDB target-name collision by giving the
+  Rust library target a distinct crate name.

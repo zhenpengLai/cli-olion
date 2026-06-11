@@ -5,7 +5,7 @@ edition = "2021"
 description = "多CLI远程管理系统 - 被控端 (Tauri 桌面)"
 
 [lib]
-name = "tauri_client"
+name = "tauri_client_lib"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [build-dependencies]
