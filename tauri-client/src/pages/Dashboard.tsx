@@ -347,35 +347,45 @@ export default function Dashboard() {
     if (!activeCliType) return; // 等待 session 列表加载完毕(cli_type 已知)
     const isFullTerminal = FULL_TERMINAL_CLIS.has(activeCliType);
     const container = termContainerRef.current;
-    const term = new Terminal({ cursorBlink:true, fontSize:isFullTerminal ? 13 : 14, fontFamily:'Menlo,"Cascadia Code",monospace', theme:{background:"#0f0f23",foreground:"#e0e0e0",cursor:"#00d4aa"}, scrollback:10000, convertEol:true, allowTransparency:false, smoothScrollDuration:0, cols:isFullTerminal ? 120 : 80, rows:isFullTerminal ? 40 : 24 });
+    const term = new Terminal({ cursorBlink:true, fontSize:isFullTerminal ? 13 : 14, fontFamily:'Menlo,"Cascadia Code",monospace', theme:{background:"#0f0f23",foreground:"#e0e0e0",cursor:"#00d4aa"}, scrollback:10000, convertEol:!isFullTerminal, allowTransparency:false, smoothScrollDuration:0, cols:isFullTerminal ? 120 : 80, rows:isFullTerminal ? 40 : 24 });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
-    try{term.loadAddon(new WebglAddon());}catch{}
+    try{
+      const webglAddon = new WebglAddon();
+      webglAddon.onContextLoss(() => webglAddon.dispose());
+      term.loadAddon(webglAddon);
+    }catch{}
     term.open(container);
     term.focus();
 
     let lastSize = { cols: 0, rows: 0 };
     let resizeRaf = 0;
+    let attachRaf = 0;
+    const refreshViewport = () => term.refresh(0, Math.max(0, term.rows - 1));
+    const runFitAndResize = () => {
+      try {
+        const proposed = fitAddon.proposeDimensions();
+        if (!proposed || proposed.cols <= 0 || proposed.rows <= 0) return;
+        fitAddon.fit();
+        const next = { cols: term.cols, rows: term.rows };
+        if (next.cols > 0 && next.rows > 0 && (next.cols !== lastSize.cols || next.rows !== lastSize.rows)) {
+          lastSize = next;
+          refreshViewport();
+          if (currentRemote) {
+            sendRemoteCommand(currentRemote.device_id, "session/resize", {session_id:currentRemote.id, cols:next.cols, rows:next.rows});
+          } else if (currentLan) {
+            invoke("lan_resize_session", { peerId: currentLan.peer_id, sessionId: currentLan.id, cols: next.cols, rows: next.rows }).catch(()=>{});
+          } else {
+            invoke("resize_session", { sessionId: currentLocalId, cols: next.cols, rows: next.rows }).catch(()=>{});
+          }
+        }
+      } catch {}
+    };
     const fitAndResize = () => {
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
-      resizeRaf = requestAnimationFrame(() => {
-        try {
-          fitAddon.fit();
-          const next = { cols: term.cols, rows: term.rows };
-          if (next.cols > 0 && next.rows > 0 && (next.cols !== lastSize.cols || next.rows !== lastSize.rows)) {
-            lastSize = next;
-            if (currentRemote) {
-              sendRemoteCommand(currentRemote.device_id, "session/resize", {session_id:currentRemote.id, cols:next.cols, rows:next.rows});
-            } else if (currentLan) {
-              invoke("lan_resize_session", { peerId: currentLan.peer_id, sessionId: currentLan.id, cols: next.cols, rows: next.rows }).catch(()=>{});
-            } else {
-              invoke("resize_session", { sessionId: currentLocalId, cols: next.cols, rows: next.rows }).catch(()=>{});
-            }
-          }
-        } catch {}
-      });
+      resizeRaf = requestAnimationFrame(runFitAndResize);
     };
-    fitAndResize();
+    runFitAndResize();
     const resizeObserver = new ResizeObserver(fitAndResize);
     resizeObserver.observe(container);
 
@@ -398,17 +408,21 @@ export default function Dashboard() {
         })
         .catch(()=>{});
     };
-    if (currentRemote) {
-      // Remote controller output arrives through /ws/app binary frames.
-    } else if (currentLan) {
-      attachStream(attachLanTerminalStream(currentLan.peer_id, currentLan.id, term));
-    } else if (currentLocalId) {
-      attachStream(attachLocalTerminalStream(currentLocalId, term));
-      listen<number>(`pty:exit:${currentLocalId}`,_=>{ term.writeln("\n\x1b[90m[进程已退出]\x1b[0m"); }).then(f=>{
-        if (disposed) f();
-        else unlistenExit=f;
-      });
-    }
+    attachRaf = requestAnimationFrame(() => {
+      if (disposed) return;
+      runFitAndResize();
+      if (currentRemote) {
+        // Remote controller output arrives through /ws/app binary frames.
+      } else if (currentLan) {
+        attachStream(attachLanTerminalStream(currentLan.peer_id, currentLan.id, term));
+      } else if (currentLocalId) {
+        attachStream(attachLocalTerminalStream(currentLocalId, term));
+        listen<number>(`pty:exit:${currentLocalId}`,_=>{ term.writeln("\n\x1b[90m[进程已退出]\x1b[0m"); }).then(f=>{
+          if (disposed) f();
+          else unlistenExit=f;
+        });
+      }
+    });
     termRef.current = term;
     if (currentRemote) {
       sendRemoteCommand(currentRemote.device_id, "session/watch", {session_id:currentRemote.id});
@@ -423,6 +437,7 @@ export default function Dashboard() {
       disposed = true;
       resizeObserver.disconnect();
       if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      if (attachRaf) cancelAnimationFrame(attachRaf);
       detachStream?.();
       unlistenExit?.();
       if (currentRemote) sendRemoteCommand(currentRemote.device_id, "session/unwatch", {session_id:currentRemote.id});

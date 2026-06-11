@@ -241,11 +241,15 @@ export default function RemoteTerminal() {
     const term = new Terminal({
       cursorBlink:true, fontSize:14, fontFamily:'Menlo,monospace',
       theme:{background:"#0f0f23",foreground:"#e0e0e0",cursor:"#00d4aa"},
-      scrollback:10000, convertEol:true,
+      scrollback:10000, convertEol:!isFullTerminal,
       allowTransparency: false, smoothScrollDuration: 0,
       cols: ptyCols, rows: ptyRows,
     });
-    try { term.loadAddon(new WebglAddon()); } catch { /* Canvas2D 降级 */ }
+    try {
+      const webglAddon = new WebglAddon();
+      webglAddon.onContextLoss(() => webglAddon.dispose());
+      term.loadAddon(webglAddon);
+    } catch { /* Canvas2D 降级 */ }
     term.open(el);
     termRef.current = term;
 

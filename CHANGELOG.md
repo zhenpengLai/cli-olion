@@ -34,3 +34,5 @@ a release.
   stream subscriptions after rapid session switches or LAN peer disconnects.
 - Fixed tauri-client Windows debug PDB target-name collision by giving the
   Rust library target a distinct crate name.
+- Fixed Codex/Claude terminal cursor drift after UI refreshes by preserving
+  raw PTY line endings and forcing terminal viewport redraws after resize.
