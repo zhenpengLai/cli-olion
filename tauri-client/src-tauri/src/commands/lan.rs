@@ -22,6 +22,9 @@ use tokio_tungstenite::tungstenite::Message as TungsteniteMessage;
 
 const LAN_REQUEST_TIMEOUT: Duration = Duration::from_secs(8);
 const LAN_CHANNEL_CAPACITY: usize = 512;
+const LAN_FRAME_OUTPUT: u8 = 0x01;
+const LAN_FRAME_HISTORY_REQUEST: u8 = 0x02;
+const LAN_FRAME_HISTORY_CHUNK: u8 = 0x03;
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -111,7 +114,12 @@ struct LanServerAppState {
 #[derive(Clone)]
 struct LanPeer {
     info: LanPeerInfo,
-    tx: mpsc::Sender<OuterMessage>,
+    tx: mpsc::Sender<LanOutgoing>,
+}
+
+enum LanOutgoing {
+    Text(OuterMessage),
+    Binary(Vec<u8>),
 }
 
 pub struct LanState {
@@ -391,31 +399,17 @@ pub async fn lan_unwatch_session(
 
 #[tauri::command]
 pub async fn lan_replay_session_history(
-    app: AppHandle,
     lan_state: tauri::State<'_, LanState>,
     peer_id: String,
     session_id: String,
 ) -> Result<(), String> {
     let peer = find_peer(&lan_state, &peer_id).await?;
-    let resp = send_peer_request(
-        &lan_state.pending,
-        &peer,
-        "session/output",
-        Some(json!({ "session_id": session_id })),
-    )
-    .await?;
-    if let Some(err) = resp.error {
-        return Err(err.message);
-    }
-    let data = resp
-        .result
-        .and_then(|v| v.get("data").and_then(|d| d.as_str()).map(str::to_string))
-        .unwrap_or_default();
-    if data.is_empty() {
-        return Ok(());
-    }
-    let event = format!("lan:pty:data:{}:{}", peer_id, session_id);
-    let _ = app.emit(&event, data);
+    let request_id = uuid::Uuid::new_v4().to_string();
+    let frame = encode_lan_binary_frame(LAN_FRAME_HISTORY_REQUEST, &request_id, &session_id, &[]);
+    peer.tx
+        .send(LanOutgoing::Binary(frame))
+        .await
+        .map_err(|_| "LAN 客户端已断开".to_string())?;
     Ok(())
 }
 
@@ -440,7 +434,7 @@ async fn handle_lan_peer(socket: WebSocket, params: LanConnectParams, state: Lan
         addr: "lan".to_string(),
         connected_at: chrono::Utc::now().to_rfc3339(),
     };
-    let (tx, mut rx) = mpsc::channel::<OuterMessage>(LAN_CHANNEL_CAPACITY);
+    let (tx, mut rx) = mpsc::channel::<LanOutgoing>(LAN_CHANNEL_CAPACITY);
     state.peers.write().await.insert(
         peer_id.clone(),
         LanPeer {
@@ -453,9 +447,18 @@ async fn handle_lan_peer(socket: WebSocket, params: LanConnectParams, state: Lan
     let (mut ws_sender, mut ws_receiver) = socket.split();
     let mut send_task = tokio::spawn(async move {
         while let Some(msg) = rx.recv().await {
-            if let Ok(json) = msg.to_json() {
-                if ws_sender.send(Message::Text(json.into())).await.is_err() {
-                    break;
+            match msg {
+                LanOutgoing::Text(msg) => {
+                    if let Ok(json) = msg.to_json() {
+                        if ws_sender.send(Message::Text(json.into())).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+                LanOutgoing::Binary(frame) => {
+                    if ws_sender.send(Message::Binary(frame.into())).await.is_err() {
+                        break;
+                    }
                 }
             }
         }
@@ -467,31 +470,33 @@ async fn handle_lan_peer(socket: WebSocket, params: LanConnectParams, state: Lan
     let peer_for_recv = peer_id.clone();
     let mut recv_task = tokio::spawn(async move {
         while let Some(item) = ws_receiver.next().await {
-            let Ok(Message::Text(text)) = item else {
-                if item.is_err() {
-                    break;
-                }
-                continue;
-            };
-            match OuterMessage::from_json(&text) {
-                Ok(OuterMessage::Response {
-                    request_id,
-                    payload,
-                }) => {
-                    let key = pending_key(&peer_for_recv, &request_id);
-                    if let Some(tx) = pending_responses.lock().await.remove(&key) {
-                        let _ = tx.send(payload);
+            match item {
+                Ok(Message::Text(text)) => match OuterMessage::from_json(&text) {
+                    Ok(OuterMessage::Response {
+                        request_id,
+                        payload,
+                    }) => {
+                        let key = pending_key(&peer_for_recv, &request_id);
+                        if let Some(tx) = pending_responses.lock().await.remove(&key) {
+                            let _ = tx.send(payload);
+                        }
+                    }
+                    Ok(OuterMessage::Ping) => {}
+                    _ => {}
+                },
+                Ok(Message::Binary(data)) => {
+                    if let Some((frame_type, _request_id, session_id, payload)) =
+                        decode_lan_binary_frame(&data)
+                    {
+                        if matches!(frame_type, LAN_FRAME_OUTPUT | LAN_FRAME_HISTORY_CHUNK) {
+                            let event = format!("lan:pty:data:{}:{}", peer_for_recv, session_id);
+                            let b64 = base64::engine::general_purpose::STANDARD.encode(payload);
+                            let _ = app.emit(&event, b64);
+                        }
                     }
                 }
-                Ok(OuterMessage::Event {
-                    event_kind,
-                    session_id,
-                    data,
-                }) if event_kind == "stdout_b64" => {
-                    let event = format!("lan:pty:data:{}:{}", peer_for_recv, session_id);
-                    let _ = app.emit(&event, data);
-                }
-                Ok(OuterMessage::Ping) => {}
+                Ok(Message::Close(_)) => break,
+                Err(_) => break,
                 _ => {}
             }
         }
@@ -533,7 +538,7 @@ async fn run_lan_client(
     let _ = app.emit("lan-client-status-changed", "connected");
 
     let (mut ws_writer, mut ws_reader) = ws_stream.split();
-    let (out_tx, mut out_rx) = mpsc::channel::<OuterMessage>(LAN_CHANNEL_CAPACITY);
+    let (out_tx, mut out_rx) = mpsc::channel::<LanOutgoing>(LAN_CHANNEL_CAPACITY);
     let mut events = manager.global_event_tx().subscribe();
     let writer_manager = manager.clone();
 
@@ -541,9 +546,18 @@ async fn run_lan_client(
         loop {
             tokio::select! {
                 Some(msg) = out_rx.recv() => {
-                    if let Ok(json) = msg.to_json() {
-                        if ws_writer.send(TungsteniteMessage::Text(json.into())).await.is_err() {
-                            break;
+                    match msg {
+                        LanOutgoing::Text(msg) => {
+                            if let Ok(json) = msg.to_json() {
+                                if ws_writer.send(TungsteniteMessage::Text(json.into())).await.is_err() {
+                                    break;
+                                }
+                            }
+                        }
+                        LanOutgoing::Binary(frame) => {
+                            if ws_writer.send(TungsteniteMessage::Binary(frame.into())).await.is_err() {
+                                break;
+                            }
                         }
                     }
                 }
@@ -553,12 +567,9 @@ async fn run_lan_client(
                             if !writer_manager.should_forward_remote_output(&sid).await {
                                 continue;
                             }
-                            let b64 = base64::engine::general_purpose::STANDARD.encode(data);
-                            let msg = OuterMessage::event("stdout_b64", &sid, &b64);
-                            if let Ok(json) = msg.to_json() {
-                                if ws_writer.send(TungsteniteMessage::Text(json.into())).await.is_err() {
-                                    break;
-                                }
+                            let frame = encode_lan_binary_frame(LAN_FRAME_OUTPUT, "", &sid, &data);
+                            if ws_writer.send(TungsteniteMessage::Binary(frame.into())).await.is_err() {
+                                break;
                             }
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
@@ -571,34 +582,53 @@ async fn run_lan_client(
     });
 
     let recv_manager = manager.clone();
+    let history_manager = manager.clone();
     let recv_app = app.clone();
     let mut recv_task = tokio::spawn(async move {
         while let Some(item) = ws_reader.next().await {
-            let Ok(TungsteniteMessage::Text(text)) = item else {
-                if item.is_err() {
-                    break;
+            match item {
+                Ok(TungsteniteMessage::Text(text)) => {
+                    let Ok(OuterMessage::Command {
+                        request_id,
+                        payload,
+                        ..
+                    }) = OuterMessage::from_json(&text)
+                    else {
+                        continue;
+                    };
+                    let response = message_handler::handle_command(
+                        Some(&recv_app),
+                        &recv_manager,
+                        "lan-client",
+                        &request_id,
+                        &payload,
+                    )
+                    .await;
+                    let _ = out_tx
+                        .send(LanOutgoing::Text(OuterMessage::response(
+                            &request_id,
+                            response,
+                        )))
+                        .await;
                 }
-                continue;
-            };
-            let Ok(OuterMessage::Command {
-                request_id,
-                payload,
-                ..
-            }) = OuterMessage::from_json(&text)
-            else {
-                continue;
-            };
-            let response = message_handler::handle_command(
-                Some(&recv_app),
-                &recv_manager,
-                "lan-client",
-                &request_id,
-                &payload,
-            )
-            .await;
-            let _ = out_tx
-                .send(OuterMessage::response(&request_id, response))
-                .await;
+                Ok(TungsteniteMessage::Binary(data)) => {
+                    if let Some((LAN_FRAME_HISTORY_REQUEST, request_id, session_id, _)) =
+                        decode_lan_binary_frame(&data)
+                    {
+                        if let Ok(output) = history_manager.read_output(&session_id).await {
+                            let frame = encode_lan_binary_frame(
+                                LAN_FRAME_HISTORY_CHUNK,
+                                &request_id,
+                                &session_id,
+                                &output,
+                            );
+                            let _ = out_tx.send(LanOutgoing::Binary(frame)).await;
+                        }
+                    }
+                }
+                Err(_) => break,
+                _ => {}
+            }
         }
     });
 
@@ -630,7 +660,7 @@ async fn send_peer_request(
         .lock()
         .await
         .insert(pending_key(&peer.info.id, &request_id), tx);
-    peer.tx.send(msg).await.map_err(|_| {
+    peer.tx.send(LanOutgoing::Text(msg)).await.map_err(|_| {
         let pending = pending.clone();
         let key = pending_key(&peer.info.id, &request_id);
         tauri::async_runtime::spawn(async move {
@@ -654,6 +684,60 @@ async fn send_peer_request(
 
 fn pending_key(peer_id: &str, request_id: &str) -> String {
     format!("{}:{}", peer_id, request_id)
+}
+
+fn encode_lan_binary_frame(
+    frame_type: u8,
+    request_id: &str,
+    session_id: &str,
+    data: &[u8],
+) -> Vec<u8> {
+    let request_bytes = request_id.as_bytes();
+    let session_bytes = session_id.as_bytes();
+    let mut frame = Vec::with_capacity(13 + request_bytes.len() + session_bytes.len() + data.len());
+    frame.push(frame_type);
+    frame.extend_from_slice(&(request_bytes.len() as u32).to_be_bytes());
+    frame.extend_from_slice(request_bytes);
+    frame.extend_from_slice(&(session_bytes.len() as u32).to_be_bytes());
+    frame.extend_from_slice(session_bytes);
+    frame.extend_from_slice(&(data.len() as u32).to_be_bytes());
+    frame.extend_from_slice(data);
+    frame
+}
+
+fn decode_lan_binary_frame(frame: &[u8]) -> Option<(u8, String, String, Vec<u8>)> {
+    if frame.len() < 13 {
+        return None;
+    }
+    let frame_type = frame[0];
+    let request_len = u32::from_be_bytes(frame.get(1..5)?.try_into().ok()?) as usize;
+    let request_start = 5usize;
+    let request_end = request_start.checked_add(request_len)?;
+    let session_len_start = request_end;
+    let session_len_end = session_len_start.checked_add(4)?;
+    let session_len = u32::from_be_bytes(
+        frame
+            .get(session_len_start..session_len_end)?
+            .try_into()
+            .ok()?,
+    ) as usize;
+    let session_start = session_len_end;
+    let session_end = session_start.checked_add(session_len)?;
+    let data_len_start = session_end;
+    let data_len_end = data_len_start.checked_add(4)?;
+    let data_len =
+        u32::from_be_bytes(frame.get(data_len_start..data_len_end)?.try_into().ok()?) as usize;
+    let data_start = data_len_end;
+    let data_end = data_start.checked_add(data_len)?;
+    if data_end > frame.len() {
+        return None;
+    }
+    Some((
+        frame_type,
+        String::from_utf8(frame[request_start..request_end].to_vec()).ok()?,
+        String::from_utf8(frame[session_start..session_end].to_vec()).ok()?,
+        frame[data_start..data_end].to_vec(),
+    ))
 }
 
 async fn find_peer(lan_state: &LanState, peer_id: &str) -> Result<LanPeer, String> {

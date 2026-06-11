@@ -12,3 +12,8 @@ a release.
 
 - Added project-level release maintenance guidance for keeping versions and
   update notes synchronized.
+
+### Performance
+
+- Changed LAN terminal output and history transport to WebSocket binary frames
+  to avoid large JSON/base64 parsing between machines.
