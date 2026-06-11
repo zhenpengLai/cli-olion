@@ -1,8 +1,7 @@
 //! CLI 会话管理 Tauri Commands
-//! 参考 Klaudio Panels: base64 编码 + app.emit 推送 PTY 输出
+//! CLI 会话通过 PTY 管理，终端大数据走本地二进制流。
 
 use crate::CliState;
-use base64::Engine;
 use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use std::io::Read;
 use tauri::{AppHandle, Emitter};
@@ -24,7 +23,7 @@ fn quote_cmd_arg(arg: &str) -> String {
     }
 }
 
-/// 创建会话 (Klaudio Panels 方式: PTY → base64 → Tauri event)
+/// 创建会话
 #[tauri::command]
 pub async fn create_session(
     app: AppHandle,
@@ -120,27 +119,22 @@ pub async fn create_session(
         .map_err(|e| format!("writer: {}", e))?;
     let master = std::sync::Arc::new(std::sync::Mutex::new(pair.master));
 
-    let app_read = app.clone();
-
-    // 创建输出缓冲区 (用于 session/output 历史回放)
+    // 创建输出缓冲区 (用于本地二进制流的历史回放)
     let out_buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
     let out_buf_thread = out_buf.clone();
 
-    // 读取线程: base64 → Tauri event + 全局广播(WS用) + buffer
+    // 读取线程: 原始字节广播 + buffer。大数据不走 Tauri JSON event。
     let sess_id = session_id.clone();
     let bcast = state.manager.global_event_tx();
     let manager_read = state.manager.clone();
     std::thread::spawn(move || {
-        let engine = base64::engine::general_purpose::STANDARD;
         let mut reader = reader;
         let mut buf = [0u8; 65536];
         loop {
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    let b64 = engine.encode(&buf[..n]);
-                    let _ = app_read.emit(&format!("pty:data:{}", sess_id), &b64);
-                    // global_event_tx 发送原始字节 (WS binary 直传, 无base64开销)
+                    // global_event_tx 发送原始字节 (本地 Tauri Channel / LAN binary 直传)
                     let _ = bcast.send((sess_id.clone(), buf[..n].to_vec(), 0x01)); // 0x01=实时输出
                     if let Ok(mut b) = out_buf_thread.lock() {
                         b.extend_from_slice(&buf[..n]);
@@ -152,7 +146,8 @@ pub async fn create_session(
                 Err(_) => break,
             }
         }
-        let _ = app_read.emit(&format!("pty:exit:{}", sess_id), 0i32);
+        let _ = bcast.send((sess_id.clone(), Vec::new(), 0x02)); // 0x02=退出
+        let _ = app.emit(&format!("pty:exit:{}", sess_id), 0i32);
         let cleanup_manager = manager_read.clone();
         let cleanup_sid = sess_id.clone();
         tauri::async_runtime::spawn(async move {
@@ -263,40 +258,14 @@ pub async fn list_directory_sessions(
         .await)
 }
 
-/// 回放会话历史: 将 output_buffer 分片通过 Tauri 事件流式推送到前端
-/// 前端需先设置好 `pty:data:{session_id}` 监听器再调用
+/// 兼容旧调用。终端历史大数据由本地二进制流连接建立时自动回放。
 #[tauri::command]
 pub async fn replay_session_history(
-    app: AppHandle,
     state: tauri::State<'_, CliState>,
     session_id: String,
 ) -> Result<(), String> {
-    let data = state
-        .manager
-        .read_output(&session_id)
-        .await
-        .map_err(|e| format!("读取历史失败: {}", e))?;
-
-    if data.is_empty() {
-        return Ok(());
+    if state.manager.get(&session_id).await.is_none() {
+        return Err(format!("Session not found: {}", session_id));
     }
-
-    let engine = base64::engine::general_purpose::STANDARD;
-    let event_label = format!("pty:data:{}", session_id);
-    let chunk_size = 65536;
-    let n_chunks = data.len().div_ceil(chunk_size);
-
-    tracing::info!(
-        "Replaying {} bytes history for {} as {} chunks",
-        data.len(),
-        session_id,
-        n_chunks
-    );
-
-    for chunk in data.chunks(chunk_size) {
-        let b64 = engine.encode(chunk);
-        let _ = app.emit(&event_label, &b64);
-    }
-
     Ok(())
 }

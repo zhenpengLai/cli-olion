@@ -1,7 +1,7 @@
 import { useEffect, useRef, useCallback } from "react";
 import { Terminal } from "@xterm/xterm";
 import { invoke } from "@tauri-apps/api/core";
-import { listen, UnlistenFn } from "@tauri-apps/api/event";
+import { attachLocalTerminalStream } from "../lib/terminalStream";
 import "@xterm/xterm/css/xterm.css";
 
 interface UseTerminalOptions {
@@ -35,30 +35,13 @@ export function useTerminal({ sessionId }: UseTerminalOptions) {
       invoke("send_input", { sessionId, data }).catch(console.error);
     });
 
-    // 监听 PTY 输出 (Klaudio Panels 方式: base64 编码)
-    let unlistenData: UnlistenFn | undefined;
-    let unlistenExit: UnlistenFn | undefined;
-
-    listen<string>(`pty:data:${sessionId}`, (event) => {
-      try {
-        const binary = atob(event.payload);
-        const bytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) {
-          bytes[i] = binary.charCodeAt(i);
-        }
-        term.write(bytes);
-      } catch { /* decode error */ }
-    }).then((fn) => { unlistenData = fn; });
-
-    listen<number>(`pty:exit:${sessionId}`, (_event) => {
-      term.writeln("\n\x1b[90m[进程已退出]\x1b[0m");
-    }).then((fn) => { unlistenExit = fn; });
+    let detachStream: (() => void) | undefined;
+    attachLocalTerminalStream(sessionId, term).then((fn) => { detachStream = fn; }).catch(console.error);
 
     terminalRef.current = term;
 
     return () => {
-      unlistenData?.();
-      unlistenExit?.();
+      detachStream?.();
       term.dispose();
     };
   }, [sessionId]);

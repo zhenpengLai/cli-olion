@@ -35,6 +35,7 @@ pub fn run() {
             let cli_state = CliState {
                 manager: std::sync::Arc::new(cli::session::CliManager::new()),
             };
+            app.manage(commands::terminal_stream::TerminalStreamState::new());
             app.manage(cli_state);
 
             // 初始化 RemoteState
@@ -63,6 +64,8 @@ pub fn run() {
             commands::cli_manager::rename_session,
             commands::cli_manager::list_directory_sessions,
             commands::cli_manager::replay_session_history,
+            commands::terminal_stream::stream_session_output,
+            commands::terminal_stream::stop_session_output_stream,
             commands::remote::start_remote_connection,
             commands::remote::stop_remote_connection,
             commands::remote::get_connection_status,

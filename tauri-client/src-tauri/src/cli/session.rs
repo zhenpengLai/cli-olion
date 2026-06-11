@@ -566,6 +566,7 @@ impl CliManager {
         // 使用 broadcast channel + mpsc 桥接
         let (output_tx, _output_rx) = broadcast::channel::<String>(256);
         let bcast_tx = output_tx.clone();
+        let global_bcast = self.global_event_tx.clone();
         let out_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
         let out_buf_clone = out_buf.clone();
         let (pty_tx, mut pty_rx) = mpsc::channel::<Vec<u8>>(1024);
@@ -607,13 +608,15 @@ impl CliManager {
             .await
             .insert(session_id.clone(), session);
 
-        // 桥接: mpsc(Vec<u8>) → broadcast(base64) + buffer(raw)
+        // 桥接: mpsc(Vec<u8>) → global raw bytes + legacy broadcast(base64) + buffer(raw)
         // PTY reader 结束时主动移除 session，避免自然退出后保留 writer/buffer/child。
+        let global_sid = session_id.clone();
         let sessions_for_cleanup = self.sessions.clone();
         let cleanup_sid = session_id.clone();
         tokio::spawn(async move {
             while let Some(data) = pty_rx.recv().await {
-                // broadcast 发送 base64 (避免 ANSI/String 截断)
+                let _ = global_bcast.send((global_sid.clone(), data.clone(), 0x01));
+                // legacy broadcast 发送 base64 (避免 ANSI/String 截断)
                 let _ = bcast_tx.send(b64enc(&data));
                 if let Ok(mut buf) = out_buf_clone.lock() {
                     buf.extend_from_slice(&data);
@@ -629,6 +632,7 @@ impl CliManager {
                 .remove(&cleanup_sid)
                 .is_some()
             {
+                let _ = global_bcast.send((global_sid.clone(), Vec::new(), 0x02));
                 tracing::info!("Session {} cleaned up after PTY exit", cleanup_sid);
             }
         });
