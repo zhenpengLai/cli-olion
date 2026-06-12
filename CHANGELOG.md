@@ -18,6 +18,8 @@ a release.
   devices on the same account.
 - Added an offline desktop mode, a mode selector dropdown, mode-specific
   settings dialog, and disconnect prompts for LAN and remote control sessions.
+- Added documentation analyzing Codex CLI cursor and IME drift when rendered
+  through xterm.js.
 
 ### Performance
 
@@ -32,11 +34,11 @@ a release.
 
 ### Fixed
 
+- Fixed the tauri-client mode selector dropdown so its expanded options use the
+  dark app theme instead of a white system background.
 - Fixed tauri-client terminal stream cleanup paths to avoid stale local or LAN
   stream subscriptions after rapid session switches or LAN peer disconnects.
 - Fixed tauri-client Windows debug PDB target-name collision by giving the
   Rust library target a distinct crate name.
-- Fixed Codex/Claude terminal cursor drift after UI refreshes by preserving
-  raw PTY line endings and forcing terminal viewport redraws after resize.
 - Fixed tauri-app Windows release PDB target-name collision by giving the Rust
   library target a distinct crate name.
