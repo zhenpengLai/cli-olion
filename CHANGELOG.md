@@ -20,6 +20,8 @@ a release.
   settings dialog, and disconnect prompts for LAN and remote control sessions.
 - Added documentation analyzing Codex CLI cursor and IME drift when rendered
   through xterm.js.
+- Added README pending optimization note for the Codex CLI cursor and IME drift
+  issue in xterm.js.
 
 ### Performance
 

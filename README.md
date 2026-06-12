@@ -139,6 +139,10 @@ codex --version
 gemini --version
 ```
 
+## 待优化项
+
+- Codex CLI 在被控端 xterm.js 中渲染时，仍存在低概率视觉光标/输入法候选框漂移问题；原生命令行中暂未复现。当前判断与 Codex TUI 高频重绘和 xterm.js textarea/IME 锚点同步有关，详见 [Codex CLI 与 xterm.js 光标/输入法漂移分析](./doc/codex-xterm-cursor-drift-analysis.md)。
+
 ## 开发命令
 
 Rust 构建：
